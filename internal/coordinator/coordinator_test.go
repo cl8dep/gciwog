@@ -1135,3 +1135,30 @@ release:
 		t.Fatalf("log: %q", log)
 	}
 }
+
+func TestJobTokenLimits(t *testing.T) {
+	f := &fakeForge{config: "build: {script: [make]}\n"}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	job := r.take()
+	id := "/api/v4/jobs/" + itoa(job.ID)
+
+	big := bytes.Repeat([]byte("x"), 8<<20+1)
+	if resp := r.do("PATCH", id+"/trace", job.Token, big, map[string]string{"Content-Range": "0-" + itoa(int64(len(big)-1))}); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("log upload over the limit: %d", resp.StatusCode)
+	}
+	r.finish(job, pipeline.Success)
+
+	// A finished job's token no longer works.
+	if resp := r.do("PATCH", id+"/trace", job.Token, []byte("late\n"), map[string]string{"Content-Range": "0-4"}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("log after the job finished: %d", resp.StatusCode)
+	}
+	if resp := r.do("PUT", id, job.Token, []byte(`{"state":"failed"}`), nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("update after the job finished: %d", resp.StatusCode)
+	}
+	if resp := r.do("POST", id+"/artifacts", job.Token, nil, nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("artifacts after the job finished: %d", resp.StatusCode)
+	}
+}

@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"crypto/subtle"
 	"errors"
 	"io"
 	"log"
@@ -132,7 +133,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		allowed := false
 		if j != nil {
 			for _, o := range j.Pipeline.Jobs {
-				allowed = allowed || (o.Token == token && o.State == pipeline.Running)
+				allowed = allowed || (subtle.ConstantTimeCompare([]byte(o.Token), []byte(token)) == 1 && o.State == pipeline.Running)
 			}
 		}
 		s.mu.Unlock()

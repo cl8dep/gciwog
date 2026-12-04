@@ -21,6 +21,10 @@ func Routes(e *gin.Engine, a *auth.Auth) {
 	index, _ := fs.ReadFile(dist, "index.html")
 	e.NoRoute(func(c *gin.Context) {
 		r := c.Request
+		// No other site may frame the app, where a click could cancel or retry a job (clickjacking).
+		c.Header("Content-Security-Policy", "frame-ancestors 'none'")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("X-Content-Type-Options", "nosniff")
 		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasPrefix(r.URL.Path, "/api/") {
 			c.JSON(http.StatusNotFound, gin.H{"message": "not found"})
 			return

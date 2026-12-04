@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -195,12 +196,18 @@ func (s *Server) jobByToken(c *gin.Context) *pipeline.Job {
 		http.NotFound(w, r)
 		return nil
 	}
-	if r.Header.Get("JOB-TOKEN") != j.Token {
+	// A token works only while its job runs, as on GitLab: a finished job's token is no use if it leaks.
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("JOB-TOKEN")), []byte(j.Token)) != 1 || !pipeline.Active(j.State) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil
 	}
 	return j
 }
+
+const (
+	maxTracePatch = 8 << 20   // One log upload; gitlab-runner's default output_limit caps a whole log at 4 MiB
+	maxTrace      = 128 << 20 // A job's whole log
+)
 
 // runnerRequest is the body gitlab-runner sends to the runner endpoints (common.JobRequest and friends).
 type runnerRequest struct {
@@ -339,6 +346,12 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 	rt.PATCH("/jobs/:id/trace", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request
+		// Read before taking the lock, so a slow upload does not stall every other request.
+		buf, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTracePatch))
+		if err != nil {
+			http.Error(w, "log upload too large", http.StatusRequestEntityTooLarge)
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		j := s.jobByToken(c)
@@ -357,9 +370,8 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
-		buf, err := io.ReadAll(r.Body)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if len(j.Trace)+len(buf) > maxTrace {
+			http.Error(w, "job log too large", http.StatusRequestEntityTooLarge)
 			return
 		}
 		if err := s.store.AppendTrace(j.ID, start, buf); err != nil {
