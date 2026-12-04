@@ -45,10 +45,11 @@ func signed(body, event string) *http.Request {
 
 func TestParseWebhook(t *testing.T) {
 	app := newTestApp(t, "")
-	push := `{"ref":"refs/heads/main","after":"abc","before":"old","repository":{"full_name":"acme/app","default_branch":"main"},"installation":{"id":7},"head_commit":{"message":"Fix it\n\nbody","url":"https://github.com/acme/app/commit/abc","author":{"name":"Ana"}}}`
+	push := `{"ref":"refs/heads/main","after":"abc","before":"old","repository":{"full_name":"acme/app","default_branch":"main"},"installation":{"id":7},"head_commit":{"message":"Fix it\n\nbody","url":"https://github.com/acme/app/commit/abc","author":{"name":"Ana"}},"sender":{"id":42,"login":"ana","avatar_url":"https://avatars.example/ana"}}`
 
 	ev, err := app.ParseWebhook(signed(push, "push"))
-	if err != nil || ev == nil || !reflect.DeepEqual(*ev, forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc", Scope: "7", DefaultBranch: "main", Before: "old", Title: "Fix it", Author: "Ana", CommitURL: "https://github.com/acme/app/commit/abc"}) {
+	if err != nil || ev == nil || !reflect.DeepEqual(*ev, forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc", Scope: "7", DefaultBranch: "main", Before: "old", Title: "Fix it", CommitAuthor: "Ana", CommitURL: "https://github.com/acme/app/commit/abc",
+		Author: &forge.Author{ID: "42", Name: "ana", Avatar: "https://avatars.example/ana"}}) {
 		t.Fatalf("push: %+v %v", ev, err)
 	}
 
@@ -125,7 +126,7 @@ func TestAPI(t *testing.T) {
 		t.Fatalf("ChangedFiles: %v %v", files, err)
 	}
 	lib, err := app.Resolve(forge.Event{Repo: "acme/lib", Scope: "7"})
-	if err != nil || lib.Ref != "trunk" || lib.Sha != "def" || lib.Title != "Lib" || lib.Author != "Bo" {
+	if err != nil || lib.Ref != "trunk" || lib.Sha != "def" || lib.Title != "Lib" || lib.CommitAuthor != "Bo" {
 		t.Fatalf("Resolve: %+v %v", lib, err)
 	}
 	if data, err := app.ReadFile(forge.Event{Repo: "acme/lib", Scope: "7"}, "x.yml"); err != nil || string(data) != "lib" {
@@ -227,7 +228,7 @@ func TestPullRequests(t *testing.T) {
 		t.Fatalf("pull request: %v %v", ev, err)
 	}
 	want := forge.Event{Repo: "acme/app", Ref: "feature", Sha: "def", Scope: "7", DefaultBranch: "main",
-		Title: "Add login", Author: "Ana", CommitURL: "https://github.com/acme/app/commit/def",
+		Title: "Add login", CommitAuthor: "Ana", CommitURL: "https://github.com/acme/app/commit/def",
 		MergeRequest: &forge.MergeRequest{IID: 3, Title: "Login", URL: "https://github.com/acme/app/pull/3", TargetBranch: "main", TargetSha: "aaa", Labels: []string{"ui", "auth"}, Draft: true}}
 	if !reflect.DeepEqual(*ev, want) {
 		t.Fatalf("pull request:\n got %+v %+v\nwant %+v %+v", *ev, ev.MergeRequest, want, want.MergeRequest)

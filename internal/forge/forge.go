@@ -20,14 +20,23 @@ type Event struct {
 
 	DefaultBranch string
 
-	Title     string // first line of the commit message
-	Author    string
-	CommitURL string // commit page on the forge
+	Title        string // first line of the commit message
+	CommitAuthor string // name of the commit's author, for CI_COMMIT_AUTHOR
+	CommitURL    string // commit page on the forge
+	// Author is who triggered the event, like GitLab's pipeline user; nil when the forge does not say.
+	Author *Author `json:",omitempty"`
 
 	// MergeRequest is set when the event is a change to a pull or merge request: Ref is its source branch.
 	MergeRequest *MergeRequest `json:",omitempty"`
 	// OpenMergeRequests are the open requests whose source is Ref, for a push; GitLab's CI_OPEN_MERGE_REQUESTS.
 	OpenMergeRequests []int `json:",omitempty"`
+}
+
+// Author is a forge user. ID is the forge's own, and Avatar an image URL when the forge has one.
+type Author struct {
+	ID     string `json:",omitempty"`
+	Name   string
+	Avatar string `json:",omitempty"`
 }
 
 // MergeRequest is a pull request (GitHub) or merge request (GitLab) from a branch of the same repository.

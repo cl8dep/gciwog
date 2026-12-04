@@ -171,6 +171,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 			if err != nil {
 				return fmt.Errorf("project %s: %w", t.Project, err)
 			}
+			ev.Author = parent.Event.Author // whoever triggered the parent triggers this one too, as in GitLab
 			child.Event, child.CloneURL = ev, ""
 			if data, err = parent.Forge.ReadFile(ev, ConfigPath); err != nil {
 				return fmt.Errorf("project %s: %s: %w", t.Project, ConfigPath, err)
@@ -350,10 +351,10 @@ func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
 	s.lastJobID = n.ID
 	s.jobs[n.ID] = n
 	j.Retried = true
-	s.save(j)
 	p := j.Pipeline
 	i := slices.Index(p.Jobs, j)
 	p.Jobs = slices.Insert(p.Jobs, i+1, n)
+	s.save(j) // after n is in p.Jobs, so the stored pipeline status counts it
 	log.Printf("job %d (%s): retried as job %d, attempt %d", j.ID, j.Name, n.ID, n.Attempt)
 	return n, nil
 }

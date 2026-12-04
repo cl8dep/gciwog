@@ -50,7 +50,7 @@ gciwog is one static binary, also published as a `FROM scratch` Docker image:
 
 - **Docker:** `docker pull ghcr.io/cl8dep/gciwog:latest`
 - **Binary:** download it for Linux or macOS from the [releases page](https://github.com/cl8dep/gciwog/releases).
-- **Source:** `CGO_ENABLED=0 go build -o bin/gciwog ./cmd/gciwog` with Go 1.27 or newer.
+- **Source:** with Go 1.27 or newer, Node 24 and pnpm, build the web app with `pnpm install && pnpm build` in `web/`, then `CGO_ENABLED=0 go build -o bin/gciwog ./cmd/gciwog`. The binary embeds the app.
 
 The [installation guide](https://github.com/cl8dep/gciwog/wiki/Installation) covers both in detail.
 

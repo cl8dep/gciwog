@@ -21,13 +21,13 @@ import (
 	"testing"
 	"time"
 
+	"gciwog/internal/api"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
-	"gciwog/internal/ui"
-	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
 )
 
 // fakeForge accepts any webhook as a push and records statuses.
@@ -181,7 +181,16 @@ func (r runner) run(state, log string) (name string) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// getJSON reads an API response into v.
+func getJSON(t *testing.T, url string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(get(t, url)), v); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func get(t *testing.T, url string) string {
+	t.Helper()
 	resp, err := http.Get(url)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +202,7 @@ func get(t *testing.T, url string) string {
 	return string(b)
 }
 
-// newServer starts a coordinator with its UI on a fresh HTTP server. Closing the test closes both.
+// newServer starts a coordinator with its API on a fresh HTTP server. Closing the test closes both.
 func newServer(t *testing.T, dbPath string, f *fakeForge) (*coordinator.Server, *httptest.Server) {
 	t.Helper()
 	return newServerWithLogin(t, dbPath, f, nil, nil)
@@ -216,9 +225,11 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := chi.NewRouter()
+	mux := gin.New()
 	srv.Routes(mux)
-	ui.Routes(mux, srv, auth.New(login, st, admins, "http://ci"))
+	a := auth.New(login, st, admins, "http://ci")
+	a.Routes(mux)
+	api.Routes(mux, st, srv, a)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	return srv, ts
@@ -226,7 +237,7 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 
 func newRunner(t *testing.T, srv *coordinator.Server, tags []string, untagged bool) string {
 	t.Helper()
-	token, err := srv.CreateRunner("test", tags, untagged)
+	_, token, err := srv.CreateRunner("test", tags, untagged)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,14 +299,18 @@ deploy: {stage: deploy, script: [make deploy]}
 		t.Fatalf("statuses:\n got %v\nwant %v", got, want)
 	}
 
-	if page := get(t, ts.URL+"/"); !strings.Contains(page, "acme/app") || !strings.Contains(page, "ci-icon-variant-danger") {
-		t.Fatal("index misses the pipeline")
+	var ps []api.Pipeline
+	if getJSON(t, ts.URL+"/api/v1/pipelines", &ps); len(ps) != 1 || ps[0].Repo != "acme/app" || ps[0].Status != pipeline.Failed {
+		t.Fatalf("pipelines: %+v", ps)
 	}
-	if page := get(t, ts.URL+"/pipelines/1"); !strings.Contains(page, "/jobs/3") || !strings.Contains(page, "skipped") {
-		t.Fatal("pipeline page misses jobs")
+	var p api.PipelineDetail
+	getJSON(t, ts.URL+"/api/v1/pipelines/1", &p)
+	if len(p.Jobs) != 3 || p.Jobs[0].ID != 3 || p.Jobs[0].Status != pipeline.Skipped {
+		t.Fatalf("pipeline misses jobs: %+v", p.Jobs)
 	}
-	if page := get(t, ts.URL+"/jobs/1"); !strings.Contains(page, "step_script") || !strings.Contains(page, "hello from build") || strings.Contains(page, "section_start") {
-		t.Fatalf("job page does not show steps:\n%s", page)
+	var tr api.Trace
+	if getJSON(t, ts.URL+"/api/v1/jobs/1/trace", &tr); !strings.Contains(tr.Content, "hello from build") || !tr.Complete {
+		t.Fatalf("job log: %+v", tr)
 	}
 }
 
@@ -329,8 +344,11 @@ func TestStateSurvivesRestartAndLogsExpire(t *testing.T) {
 	if err := srv.ExpireLogs(time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if page := get(t, ts.URL+"/jobs/1"); !strings.Contains(page, "log has expired") || strings.Contains(page, "first log") {
-		t.Fatal("expired log still shown")
+	var j api.JobDetail
+	var tr api.Trace
+	getJSON(t, ts.URL+"/api/v1/jobs/1", &j)
+	if getJSON(t, ts.URL+"/api/v1/jobs/1/trace", &tr); !j.LogExpired || strings.Contains(tr.Content, "first log") {
+		t.Fatalf("expired log still shown: %v %q", j.LogExpired, tr.Content)
 	}
 	ts.Close()
 
@@ -392,8 +410,10 @@ deploy: {stage: deploy, script: [x]}
 		}
 	})
 
-	if page := get(t, ts.URL+"/admin/runners"); !strings.Contains(page, "19.6.2") || !strings.Contains(page, "docker") {
-		t.Fatal("runners page misses the runner")
+	var runners []api.Runner
+	getJSON(t, ts.URL+"/api/v1/runners", &runners)
+	if !slices.ContainsFunc(runners, func(r api.Runner) bool { return r.Version == "19.6.2" && slices.Contains(r.Tags, "docker") }) {
+		t.Fatalf("runners: %+v", runners)
 	}
 	if resp := docker.do("DELETE", "/api/v4/runners", "", []byte(`{"token":"`+docker.token+`"}`), nil); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("unregister: %d", resp.StatusCode)
@@ -490,11 +510,12 @@ deploy:
 	if st := status(); st != pipeline.Success {
 		t.Fatalf("an allowed failure should leave the pipeline passed: %s", st)
 	}
-	if page := get(t, ts.URL+"/jobs/1"); !strings.Contains(page, "/jobs/1/artifacts/archive") {
-		t.Fatal("job page misses the artifacts download")
+	var built api.JobDetail
+	if getJSON(t, ts.URL+"/api/v1/jobs/1", &built); len(built.Artifacts) == 0 || built.Artifacts[0].Type != "archive" {
+		t.Fatalf("job misses its artifacts: %+v", built.Artifacts)
 	}
-	if b := get(t, ts.URL+"/jobs/1/artifacts/archive"); b != "zipdata" {
-		t.Fatalf("UI download: %q", b)
+	if b := get(t, ts.URL+"/api/v1/jobs/1/artifacts/archive"); b != "zipdata" {
+		t.Fatalf("API download: %q", b)
 	}
 
 	f.mu.Lock()
@@ -609,11 +630,20 @@ other:
 		t.Fatal("a retried attempt cannot be retried again")
 	}
 
-	if page := get(t, ts.URL+"/pipelines/1"); !strings.Contains(page, `href="/pipelines/2"`) || !strings.Contains(page, `href="/pipelines/3"`) {
-		t.Fatal("pipeline page misses the downstream pipelines")
+	var parent api.PipelineDetail
+	getJSON(t, ts.URL+"/api/v1/pipelines/1", &parent)
+	var down []int64
+	for _, j := range parent.Jobs {
+		if j.Downstream != nil {
+			down = append(down, j.Downstream.ID)
+		}
 	}
-	if page := get(t, ts.URL+"/jobs/"+itoa(flaky.ID)); !strings.Contains(page, "retried") {
-		t.Fatal("job page does not say the job was retried")
+	if slices.Sort(down); !slices.Equal(down, []int64{2, 3}) {
+		t.Fatalf("downstream pipelines: %v", down)
+	}
+	var retried api.JobDetail
+	if getJSON(t, ts.URL+"/api/v1/jobs/"+itoa(flaky.ID), &retried); !retried.Retried || retried.LatestID == 0 {
+		t.Fatalf("the job does not say it was retried: %+v", retried)
 	}
 	f.mu.Lock()
 	got := strings.Join(f.statuses, " ")
@@ -628,8 +658,8 @@ other:
 func TestWriteActionsAreLocalOnly(t *testing.T) {
 	_, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), &fakeForge{config: "a: {script: [x]}\n"})
 	for _, c := range []struct{ method, path string }{
-		{"GET", "/admin/runners"}, {"GET", "/admin/runners/new"}, {"POST", "/admin/runners"},
-		{"POST", "/admin/runners/1/delete"}, {"POST", "/jobs/1/play"}, {"POST", "/jobs/1/retry"},
+		{"GET", "/api/v1/runners"}, {"POST", "/api/v1/runners"}, {"DELETE", "/api/v1/runners/1"},
+		{"POST", "/api/v1/jobs/1/play"}, {"POST", "/api/v1/jobs/1/retry"},
 	} {
 		req, _ := http.NewRequest(c.method, ts.URL+c.path, nil)
 		req.Header.Set("X-Forwarded-For", "203.0.113.9") // what the tunnel adds
@@ -642,8 +672,8 @@ func TestWriteActionsAreLocalOnly(t *testing.T) {
 			t.Errorf("%s %s through a proxy: %d", c.method, c.path, resp.StatusCode)
 		}
 	}
-	if resp, err := http.Get(ts.URL + "/"); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("pipelines page: %v %v", resp, err)
+	if resp, err := http.Get(ts.URL + "/api/v1/pipelines"); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("pipelines: %v %v", resp, err)
 	}
 }
 
@@ -683,11 +713,10 @@ func send(t *testing.T, c *http.Client, method, url string) (*http.Response, str
 func signIn(t *testing.T, base, code string) *http.Client {
 	t.Helper()
 	c := browser(t)
-	resp, _ := send(t, c, "GET", base+"/pipelines/1")
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login?next=%2Fpipelines%2F1" {
-		t.Fatalf("not signed in: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	if resp, _ := send(t, c, "GET", base+"/api/v1/pipelines/1"); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("not signed in: %d", resp.StatusCode)
 	}
-	resp, _ = send(t, c, "GET", base+"/auth/start?next=/pipelines/1")
+	resp, _ := send(t, c, "GET", base+"/auth/start?next=/pipelines/1")
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if to.Host != "forge.example" || to.Query().Get("redirect") != "http://ci/auth/callback" {
 		t.Fatalf("start: %s", to)
@@ -717,17 +746,14 @@ func TestSignInAndRepositoryAccess(t *testing.T) {
 	deploy := itoa(j.ID + 1)
 
 	// Nothing is shown before signing in, and a sign in that did not start here is refused.
-	if resp, _ := send(t, browser(t), "GET", ts.URL+"/jobs/"+itoa(j.ID)); resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("job page without a session: %d", resp.StatusCode)
+	if resp, _ := send(t, browser(t), "GET", ts.URL+"/api/v1/jobs/"+itoa(j.ID)); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("job without a session: %d", resp.StatusCode)
 	}
-	if resp, _ := send(t, browser(t), "POST", ts.URL+"/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusUnauthorized {
+	if resp, _ := send(t, browser(t), "POST", ts.URL+"/api/v1/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("play without a session: %d", resp.StatusCode)
 	}
 	if resp, _ := send(t, browser(t), "GET", ts.URL+"/auth/callback?code=ana&state=forged"); resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("callback without its state cookie: %d", resp.StatusCode)
-	}
-	if resp, body := send(t, browser(t), "GET", ts.URL+"/login?next=/jobs"); resp.StatusCode != 200 || !strings.Contains(body, `href="/auth/start?next=%2fjobs"`) {
-		t.Fatalf("login page: %d %s", resp.StatusCode, body)
 	}
 
 	// An account with no repository where the App is installed gets no session at all.
@@ -737,49 +763,52 @@ func TestSignInAndRepositoryAccess(t *testing.T) {
 	if resp, body := send(t, zoe, "GET", ts.URL+"/auth/callback?code=zoe&state="+to.Query().Get("state")); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "no access") {
 		t.Fatalf("zoe signs in: %d %s", resp.StatusCode, body)
 	}
-	if resp, _ := send(t, zoe, "GET", ts.URL+"/"); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := send(t, zoe, "GET", ts.URL+"/api/v1/pipelines"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("zoe has a session: %d", resp.StatusCode)
 	}
 
 	ana := signIn(t, ts.URL, "ana")
-	if _, body := send(t, ana, "GET", ts.URL+"/pipelines/1"); !strings.Contains(body, "Sign out") || strings.Contains(body, "Runners") || strings.Contains(body, "/play") {
-		t.Fatal("a reader sees no admin menu and no Run button, and can sign out")
+	if _, body := send(t, ana, "GET", ts.URL+"/api/v1/user"); !strings.Contains(body, `"admin":false`) {
+		t.Fatalf("ana: %s", body)
 	}
-	if resp, _ := send(t, ana, "GET", ts.URL+"/jobs/"+itoa(j.ID)+"/artifacts/archive"); resp.StatusCode == http.StatusForbidden {
+	if _, body := send(t, ana, "GET", ts.URL+"/api/v1/pipelines/1"); !strings.Contains(body, `"can_write":false`) {
+		t.Fatal("a reader cannot run jobs")
+	}
+	if resp, _ := send(t, ana, "GET", ts.URL+"/api/v1/jobs/"+itoa(j.ID)+"/artifacts/archive"); resp.StatusCode == http.StatusForbidden {
 		t.Fatal("a reader may download artifacts")
 	}
-	for path, want := range map[string]int{"/jobs/" + deploy + "/play": 403, "/jobs/" + itoa(j.ID) + "/retry": 403, "/admin/runners": 403} {
-		if resp, _ := send(t, ana, "POST", ts.URL+path); resp.StatusCode != want {
+	for path, want := range map[string]int{"/jobs/" + deploy + "/play": 403, "/jobs/" + itoa(j.ID) + "/retry": 403, "/runners": 403} {
+		if resp, _ := send(t, ana, "POST", ts.URL+"/api/v1"+path); resp.StatusCode != want {
 			t.Errorf("ana POST %s: %d, want %d", path, resp.StatusCode, want)
 		}
 	}
 
 	eve := signIn(t, ts.URL, "eve")
-	if _, body := send(t, eve, "GET", ts.URL+"/"); strings.Contains(body, "/pipelines/1") {
+	if _, body := send(t, eve, "GET", ts.URL+"/api/v1/pipelines"); body != "[]" {
 		t.Fatal("eve sees a pipeline of a repository she cannot read")
 	}
 	for _, path := range []string{"/pipelines/1", "/jobs/" + itoa(j.ID), "/jobs/" + itoa(j.ID) + "/artifacts/archive"} {
-		if resp, _ := send(t, eve, "GET", ts.URL+path); resp.StatusCode != http.StatusNotFound {
+		if resp, _ := send(t, eve, "GET", ts.URL+"/api/v1"+path); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("eve GET %s: %d", path, resp.StatusCode)
 		}
 	}
-	if resp, _ := send(t, eve, "POST", ts.URL+"/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusNotFound {
+	if resp, _ := send(t, eve, "POST", ts.URL+"/api/v1/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("eve play: %d", resp.StatusCode)
 	}
 
 	bob := signIn(t, ts.URL, "bob")
-	if resp, _ := send(t, bob, "POST", ts.URL+"/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := send(t, bob, "POST", ts.URL+"/api/v1/jobs/"+deploy+"/play"); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("a writer runs a manual job: %d", resp.StatusCode)
 	}
-	if resp, _ := send(t, bob, "GET", ts.URL+"/admin/runners"); resp.StatusCode != http.StatusForbidden {
+	if resp, _ := send(t, bob, "GET", ts.URL+"/api/v1/runners"); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("bob is no admin: %d", resp.StatusCode)
 	}
 
 	root := signIn(t, ts.URL, "root")
-	if resp, body := send(t, root, "GET", ts.URL+"/admin/runners"); resp.StatusCode != 200 || !strings.Contains(body, "test") {
-		t.Fatalf("admin runners page: %d", resp.StatusCode)
+	if resp, body := send(t, root, "GET", ts.URL+"/api/v1/runners"); resp.StatusCode != 200 || !strings.Contains(body, `"test"`) {
+		t.Fatalf("admin runners: %d", resp.StatusCode)
 	}
-	if _, body := send(t, root, "GET", ts.URL+"/"); !strings.Contains(body, "/pipelines/1") {
+	if _, body := send(t, root, "GET", ts.URL+"/api/v1/pipelines"); !strings.Contains(body, `"id":1`) {
 		t.Fatal("admins see every pipeline")
 	}
 
@@ -790,7 +819,7 @@ func TestSignInAndRepositoryAccess(t *testing.T) {
 	}
 	stolen := browser(t)
 	stolen.Jar.SetCookies(must(url.Parse(ts.URL)), cookies)
-	if resp, _ := send(t, stolen, "GET", ts.URL+"/pipelines/1"); resp.StatusCode != http.StatusSeeOther {
+	if resp, _ := send(t, stolen, "GET", ts.URL+"/api/v1/pipelines/1"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("an old session cookie still works: %d", resp.StatusCode)
 	}
 }
@@ -835,8 +864,9 @@ mr:
 	if !strings.Contains(got, "gciwog-mr/mr=success") {
 		t.Fatalf("statuses: %s", got)
 	}
-	if page := get(t, ts.URL+"/pipelines/1"); !strings.Contains(page, "!3") {
-		t.Fatal("the pipeline page does not link the merge request")
+	var mr api.PipelineDetail
+	if getJSON(t, ts.URL+"/api/v1/pipelines/1", &mr); mr.MergeRequest == nil || mr.MergeRequest.IID != 3 {
+		t.Fatalf("the pipeline does not link the merge request: %+v", mr.MergeRequest)
 	}
 
 	// A push to a branch with open merge requests says so, for workflow rules.
@@ -866,9 +896,9 @@ cleanup: {stage: test, script: [x], when: always}
 	long, quick := r.take(), r.take()
 	r.finish(quick, "success")
 
-	// Through the UI, as someone on this machine (local mode).
-	resp := r.do("POST", "/jobs/"+itoa(long.ID)+"/cancel", "", nil, nil)
-	if resp.StatusCode != http.StatusOK { // the redirect to the job page is followed
+	// Through the API, as someone on this machine (local mode).
+	resp := r.do("POST", "/api/v1/jobs/"+itoa(long.ID)+"/cancel", "", nil, nil)
+	if resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("cancel: %d", resp.StatusCode)
 	}
 	state := func(id int64) (s string) {
@@ -909,7 +939,7 @@ cleanup: {stage: test, script: [x], when: always}
 	r.do("POST", "/hooks/fake", "", nil, nil)
 	waitReady(t, srv, 2)
 	a := r.take()
-	if resp := r.do("POST", "/pipelines/2/cancel", "", nil, nil); resp.StatusCode != http.StatusOK {
+	if resp := r.do("POST", "/api/v1/pipelines/2/cancel", "", nil, nil); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("cancel pipeline: %d", resp.StatusCode)
 	}
 	if got := state(a.ID); got != pipeline.Canceling {
@@ -937,8 +967,9 @@ cleanup: {stage: test, script: [x], when: always}
 			t.Errorf("statuses miss %s: %s", want, got)
 		}
 	}
-	if page := get(t, ts.URL+"/jobs/"+itoa(long.ID)); !strings.Contains(page, "Canceled") || strings.Contains(page, `action="/jobs/`+itoa(long.ID)+`/cancel"`) {
-		t.Fatal("job page of a canceled job")
+	var canceled api.JobDetail
+	if getJSON(t, ts.URL+"/api/v1/jobs/"+itoa(long.ID), &canceled); canceled.Status != pipeline.Canceled {
+		t.Fatalf("canceled job reads as %s", canceled.Status)
 	}
 }
 
@@ -1074,8 +1105,9 @@ release:
 		t.Fatalf("releases: %+v", got)
 	}
 
-	if page := get(t, ts.URL+"/"); !strings.Contains(page, "#tag") {
-		t.Fatal("the pipelines page does not mark the tag")
+	var tagged []api.Pipeline
+	if getJSON(t, ts.URL+"/api/v1/pipelines?scope=tags", &tagged); len(tagged) != 1 || !tagged[0].Tag {
+		t.Fatalf("tag pipelines: %+v", tagged)
 	}
 
 	// A failed release fails the job.

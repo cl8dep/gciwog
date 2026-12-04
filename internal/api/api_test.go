@@ -1,0 +1,345 @@
+package api_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"gciwog/internal/api"
+	"gciwog/internal/auth"
+	"gciwog/internal/coordinator"
+	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
+)
+
+type fakeLogin map[string]forge.User
+
+func (fakeLogin) AuthURL(state, redirect string) string {
+	return "https://forge.example/authorize?state=" + state
+}
+
+func (l fakeLogin) Login(code, _ string) (forge.User, error) {
+	if u, ok := l[code]; ok {
+		return u, nil
+	}
+	return forge.User{}, errors.New("bad code")
+}
+
+type env struct {
+	t   *testing.T
+	srv *coordinator.Server
+	st  *store.Store
+	url string
+}
+
+// newEnv starts the API; a nil login means local mode, where the test client is admin.
+func newEnv(t *testing.T, login forge.Login) *env {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := coordinator.New(coordinator.Options{PublicURL: "http://ci", ArtifactsDir: t.TempDir(), Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := auth.New(login, st, nil, "http://ci")
+	rt := gin.New()
+	a.Routes(rt)
+	api.Routes(rt, st, srv, a)
+	ts := httptest.NewServer(rt)
+	t.Cleanup(func() { ts.Close(); st.Close() })
+	return &env{t, srv, st, ts.URL}
+}
+
+// add starts a local pipeline from config.
+func (e *env) add(repo, ref string, tag bool, config string) *pipeline.Pipeline {
+	e.t.Helper()
+	return e.addChild(repo, ref, tag, config, 0)
+}
+
+// addChild starts a pipeline as the trigger job parent would.
+func (e *env) addChild(repo, ref string, tag bool, config string, parent int64) *pipeline.Pipeline {
+	e.t.Helper()
+	p := &pipeline.Pipeline{Event: forge.Event{Repo: repo, Ref: ref, Tag: tag, Sha: "abcdef0123",
+		Author: &forge.Author{ID: "42", Name: "ana", Avatar: "https://avatars.example/ana"}}, Created: time.Now(), Ready: true, Source: "push",
+		ParentJob: parent}
+	cfg, err := pipeline.ParseConfig([]byte(config), &pipeline.Context{Vars: e.srv.Predefined(p)})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	p.Apply(cfg)
+	if err := e.srv.Add(p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func (e *env) do(c *http.Client, method, path string, body string, out any) *http.Response {
+	e.t.Helper()
+	req, _ := http.NewRequest(method, e.url+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c == nil {
+		c = http.DefaultClient
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil && resp.StatusCode < 300 {
+		if err := json.Unmarshal(data, out); err != nil {
+			e.t.Fatalf("%s %s: %v: %s", method, path, err, data)
+		}
+	}
+	return resp
+}
+
+const twoStages = "stages: [build, test]\nbuild: {stage: build, script: [x]}\ntest: {stage: test, script: [x]}\n"
+
+func TestPipelinesArePagedFromTheDatabase(t *testing.T) {
+	e := newEnv(t, nil)
+	for i := 0; i < 25; i++ {
+		e.add("acme/app", "main", i%5 == 0, twoStages)
+	}
+	var page []api.Pipeline
+	resp := e.do(nil, "GET", "/api/v1/pipelines?per_page=10&page=2", "", &page)
+	if resp.StatusCode != 200 || resp.Header.Get("X-Total") != "25" || len(page) != 10 || page[0].ID != 15 {
+		t.Fatalf("page 2: %d total=%s %d items, first %+v", resp.StatusCode, resp.Header.Get("X-Total"), len(page), page)
+	}
+	if a := page[0].Author; a == nil || *a != (api.Author{ID: "42", Name: "ana", Avatar: "https://avatars.example/ana"}) {
+		t.Fatalf("author: %+v", a)
+	}
+	if len(page[0].Stages) != 2 || page[0].Stages[0].Status != pipeline.Pending || page[0].Stages[0].Jobs != nil {
+		t.Fatalf("list stages: %+v", page[0].Stages)
+	}
+	resp = e.do(nil, "GET", "/api/v1/pipelines?scope=tags", "", &page)
+	if resp.Header.Get("X-Total") != "5" || !page[0].Tag {
+		t.Fatalf("tags: %s %+v", resp.Header.Get("X-Total"), page)
+	}
+	if resp := e.do(nil, "GET", "/api/v1/pipelines?per_page=500", "", nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("per_page over the limit: %d", resp.StatusCode)
+	}
+
+	var p api.PipelineDetail
+	e.do(nil, "GET", "/api/v1/pipelines/3", "", &p)
+	if p.ID != 3 || len(p.Jobs) != 2 || p.Stages[1].Jobs[0].Name != "test" || !p.CanWrite {
+		t.Fatalf("pipeline: %+v", p)
+	}
+	if resp := e.do(nil, "GET", "/api/v1/pipelines/99", "", nil); resp.StatusCode != 404 {
+		t.Fatalf("missing pipeline: %d", resp.StatusCode)
+	}
+}
+
+func TestJobsTracesAndActions(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("acme/app", "main", false, twoStages+"deploy: {stage: build, script: [x], when: manual}\n")
+	build := p.Jobs[0]
+	log := "line one\n" + strings.Repeat("é", 10) + "\n"
+	if err := e.st.AppendTrace(build.ID, 0, []byte(log[:12])); err != nil { // splits "é" across chunks
+		t.Fatal(err)
+	}
+	if err := e.st.AppendTrace(build.ID, 12, []byte(log[12:])); err != nil {
+		t.Fatal(err)
+	}
+
+	var tr api.Trace
+	e.do(nil, "GET", "/api/v1/jobs/1/trace", "", &tr)
+	if tr.Content != log || tr.Size != len(log) || tr.Offset != 0 || tr.Complete {
+		t.Fatalf("whole log: %+v", tr)
+	}
+	e.do(nil, "GET", "/api/v1/jobs/1/trace?offset=11", "", &tr)
+	if tr.Offset != 11 || tr.Content != log[11:] {
+		t.Fatalf("from an offset: %+v", tr)
+	}
+	e.do(nil, "GET", "/api/v1/jobs/1/trace?offset=-4", "", &tr) // inside an "é": starts at the next character
+	if tr.Offset != len(log)-3 || tr.Content != log[len(log)-3:] {
+		t.Fatalf("tail: %+v", tr)
+	}
+	if tr.Next != len(log) {
+		t.Fatalf("next after the tail: %+v", tr)
+	}
+	e.do(nil, "GET", "/api/v1/jobs/1/trace?offset=999", "", &tr)
+	if tr.Content != "" || tr.Size != len(log) {
+		t.Fatalf("past the end: %+v", tr)
+	}
+
+	// Invalid UTF-8 reaches the client as U+FFFD, longer than the byte it replaces: Next, not the
+	// content's length, says where to read on.
+	test := p.Jobs[1]
+	bad := "a\xe9b\n"
+	if err := e.st.AppendTrace(test.ID, 0, []byte(bad)); err != nil {
+		t.Fatal(err)
+	}
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d/trace", test.ID), "", &tr)
+	if tr.Next != len(bad) || tr.Size != len(bad) || len(tr.Content) == len(bad) {
+		t.Fatalf("invalid UTF-8: %+v", tr)
+	}
+
+	var jobs []api.JobListItem
+	resp := e.do(nil, "GET", "/api/v1/jobs?scope=all", "", &jobs)
+	if resp.Header.Get("X-Total") != "3" || jobs[0].Name != "test" || jobs[0].Pipeline.Status != "pending" || jobs[0].Pipeline.ID != p.ID {
+		t.Fatalf("jobs: %s %+v", resp.Header.Get("X-Total"), jobs)
+	}
+
+	var j api.JobDetail
+	e.do(nil, "GET", "/api/v1/jobs/2", "", &j)
+	if j.Status != pipeline.Manual || len(j.StageJobs) != 2 || j.Pipeline.ID != p.ID || !j.CanWrite {
+		t.Fatalf("job: %+v", j)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/jobs/2/play", "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("play: %d", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/jobs/2/play", "", nil); resp.StatusCode != http.StatusConflict {
+		t.Fatalf("play twice: %d", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/pipelines/1/cancel", "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("cancel: %d", resp.StatusCode)
+	}
+	var after api.PipelineDetail
+	e.do(nil, "GET", "/api/v1/pipelines/1", "", &after)
+	if after.Status != pipeline.Canceled {
+		t.Fatalf("canceled pipeline reads as %s", after.Status)
+	}
+	var finished []api.Pipeline
+	if resp := e.do(nil, "GET", "/api/v1/pipelines?scope=finished", "", &finished); resp.Header.Get("X-Total") != "1" {
+		t.Fatalf("finished: %s", resp.Header.Get("X-Total"))
+	}
+	// The stored status counts the new attempt, so the list, read from the database, agrees.
+	if resp := e.do(nil, "POST", "/api/v1/jobs/1/retry", "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("retry: %d", resp.StatusCode)
+	}
+	if resp := e.do(nil, "GET", "/api/v1/pipelines?scope=finished", "", &finished); resp.Header.Get("X-Total") != "0" {
+		t.Fatalf("finished after a retry: %s %+v", resp.Header.Get("X-Total"), finished)
+	}
+	var all []api.Pipeline
+	e.do(nil, "GET", "/api/v1/pipelines", "", &all)
+	var stages []string
+	for _, st := range all[0].Stages {
+		stages = append(stages, st.Name)
+	}
+	if strings.Join(stages, ",") != "build,test" {
+		t.Fatalf("a retry splits its stage: %v", stages)
+	}
+}
+
+func TestRunners(t *testing.T) {
+	e := newEnv(t, nil)
+	if resp := e.do(nil, "POST", "/api/v1/runners", `{"name":"box","tags":[" a ","a",""],"run_untagged":false}`, nil); resp.StatusCode != 201 {
+		t.Fatalf("create: %d", resp.StatusCode)
+	}
+	var created struct {
+		api.Runner
+		Token string
+	}
+	e.do(nil, "POST", "/api/v1/runners", `{"name":"two","run_untagged":true}`, &created)
+	if !strings.HasPrefix(created.Token, "glrt-") || created.ID != 2 || created.Name != "two" {
+		t.Fatalf("created: %+v", created)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/runners", `{"name":"none","run_untagged":false}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a runner that can never run a job: %d", resp.StatusCode)
+	}
+	var rs []api.Runner
+	e.do(nil, "GET", "/api/v1/runners", "", &rs)
+	if len(rs) != 2 || strings.Join(rs[0].Tags, ",") != "a" || rs[0].Online {
+		t.Fatalf("runners: %+v", rs)
+	}
+	if resp := e.do(nil, "DELETE", "/api/v1/runners/1", "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+}
+
+func TestAccess(t *testing.T) {
+	e := newEnv(t, fakeLogin{"reader": {Login: "ana", Name: "Ana", Repos: map[string]forge.Access{"acme/app": forge.Read}}})
+	e.add("acme/app", "main", false, twoStages)
+	e.add("acme/secret", "main", false, twoStages)
+
+	if resp := e.do(nil, "GET", "/api/v1/pipelines", "", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("without a session: %d", resp.StatusCode)
+	}
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp := e.do(c, "GET", "/auth/start", "", nil)
+	to, _ := url.Parse(resp.Header.Get("Location"))
+	if resp := e.do(c, "GET", "/auth/callback?code=reader&state="+to.Query().Get("state"), "", nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("sign in: %d", resp.StatusCode)
+	}
+
+	var u api.User
+	e.do(c, "GET", "/api/v1/user", "", &u)
+	if u.Login != "ana" || u.Admin || u.Local {
+		t.Fatalf("user: %+v", u)
+	}
+	var ps []api.Pipeline
+	resp = e.do(c, "GET", "/api/v1/pipelines", "", &ps)
+	if resp.Header.Get("X-Total") != "1" || ps[0].Repo != "acme/app" {
+		t.Fatalf("visible pipelines: %s %+v", resp.Header.Get("X-Total"), ps)
+	}
+	var jobs []api.JobListItem
+	if resp := e.do(c, "GET", "/api/v1/jobs", "", &jobs); resp.Header.Get("X-Total") != "2" {
+		t.Fatalf("visible jobs: %s", resp.Header.Get("X-Total"))
+	}
+	// Triggers across repositories: links to a pipeline the reader cannot see are left out.
+	e.add("acme/app", "main", false, "triggers: {trigger: acme/secret, when: manual}\nsame: {trigger: acme/app, when: manual}\n") // 3, jobs 5 and 6
+	e.addChild("acme/secret", "main", false, twoStages, 5)                                                                        // 4
+	e.addChild("acme/app", "main", false, twoStages, 6)                                                                           // 5
+	e.addChild("acme/app", "main", false, twoStages, 3)                                                                           // 6, from acme/secret
+	var parent api.PipelineDetail
+	e.do(c, "GET", "/api/v1/pipelines/3", "", &parent)
+	down := map[int64]*api.PipelineRef{}
+	for _, j := range parent.Jobs {
+		down[j.ID] = j.Downstream
+	}
+	if len(down) != 2 || down[5] != nil || down[6] == nil || down[6].ID != 5 {
+		t.Fatalf("downstream: %+v", parent.Jobs)
+	}
+	var j api.JobDetail
+	e.do(c, "GET", "/api/v1/jobs/5", "", &j)
+	if j.ID != 5 || j.Downstream != nil {
+		t.Fatalf("job downstream in an unreadable repository: %+v", j.Downstream)
+	}
+	var child api.PipelineDetail
+	e.do(c, "GET", "/api/v1/pipelines/6", "", &child)
+	if child.ID != 6 || child.Upstream != nil {
+		t.Fatalf("upstream in an unreadable repository: %+v", child.Upstream)
+	}
+	e.do(c, "GET", "/api/v1/pipelines/5", "", &child)
+	if child.Upstream == nil || child.Upstream.ID != 3 {
+		t.Fatalf("readable upstream: %+v", child.Upstream)
+	}
+
+	for path, want := range map[string]int{
+		"GET /api/v1/pipelines/2":         404, // another repository: not found, so it does not leak
+		"GET /api/v1/jobs/3/trace":        404,
+		"GET /api/v1/jobs/3/artifacts/x":  404,
+		"POST /api/v1/pipelines/1/cancel": 403, // read access only
+		"POST /api/v1/jobs/1/retry":       403,
+		"GET /api/v1/runners":             403,
+		"GET /api/v1/pipelines/1":         200,
+	} {
+		method, p, _ := strings.Cut(path, " ")
+		if resp := e.do(c, method, p, "", nil); resp.StatusCode != want {
+			t.Errorf("%s: %d, want %d", path, resp.StatusCode, want)
+		}
+	}
+	req, _ := http.NewRequest("POST", e.url+"/api/v1/pipelines/1/cancel", nil)
+	req.Header.Set("Origin", "https://evil.example")
+	if resp, err := c.Do(req); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site request: %v %v", resp, err)
+	}
+}

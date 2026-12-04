@@ -201,6 +201,7 @@ func (g *App) ParseWebhook(r *http.Request) (*forge.Event, error) {
 		Installation struct {
 			ID int64 `json:"id"`
 		} `json:"installation"`
+		Sender     user `json:"sender"`
 		HeadCommit struct {
 			ID      string `json:"id"`
 			Message string `json:"message"`
@@ -222,7 +223,7 @@ func (g *App) ParseWebhook(r *http.Request) (*forge.Event, error) {
 	ev := &forge.Event{
 		Repo: p.Repository.FullName, Ref: ref, Sha: p.After, Scope: strconv.FormatInt(p.Installation.ID, 10),
 		DefaultBranch: p.Repository.DefaultBranch, Before: p.Before,
-		Title: title, Author: p.HeadCommit.Author.Name, CommitURL: p.HeadCommit.URL,
+		Title: title, CommitAuthor: p.HeadCommit.Author.Name, CommitURL: p.HeadCommit.URL, Author: p.Sender.author(),
 	}
 	if isTag {
 		ev.Ref, ev.Tag = tag, true
@@ -336,6 +337,7 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 		Installation struct {
 			ID int64 `json:"id"`
 		} `json:"installation"`
+		Sender user `json:"sender"`
 	}
 	if err := json.Unmarshal(body, &p); err != nil {
 		return nil, err
@@ -354,10 +356,10 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 		mr.Labels = append(mr.Labels, l.Name)
 	}
 	ev := forge.Event{Repo: pr.Base.Repo.FullName, Ref: pr.Head.Ref, Sha: pr.Head.Sha, Scope: strconv.FormatInt(p.Installation.ID, 10),
-		DefaultBranch: p.Repository.DefaultBranch, MergeRequest: mr}
+		DefaultBranch: p.Repository.DefaultBranch, MergeRequest: mr, Author: p.Sender.author()}
 	// The payload has no commit message; the pipeline shows the head commit like any other.
 	if c, err := g.commit(ev, pr.Head.Sha); err == nil {
-		ev.Title, ev.Author, ev.CommitURL = c.title, c.author, c.url
+		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url
 	} else {
 		ev.Title = pr.Title
 		log.Printf("github: %s#%d: %v", ev.Repo, p.Number, err)
@@ -366,6 +368,21 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 }
 
 type commitInfo struct{ sha, title, author, url string }
+
+// user is a GitHub account in a webhook payload.
+type user struct {
+	ID        int64  `json:"id"`
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
+}
+
+// author is u as a forge.Author. Webhooks give the login, not the display name.
+func (u user) author() *forge.Author {
+	if u.Login == "" {
+		return nil
+	}
+	return &forge.Author{ID: strconv.FormatInt(u.ID, 10), Name: u.Login, Avatar: u.AvatarURL}
+}
 
 func (g *App) commit(ev forge.Event, ref string) (commitInfo, error) {
 	tok, err := g.token(ev.Scope)
@@ -476,7 +493,7 @@ func (g *App) Resolve(ev forge.Event) (forge.Event, error) {
 	if err != nil {
 		return ev, err
 	}
-	ev.Sha, ev.Title, ev.Author, ev.CommitURL = c.sha, c.title, c.author, c.url
+	ev.Sha, ev.Title, ev.CommitAuthor, ev.CommitURL = c.sha, c.title, c.author, c.url
 	return ev, nil
 }
 

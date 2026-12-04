@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"gciwog/internal/pipeline"
-	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -22,11 +22,13 @@ const (
 
 var artifactType = regexp.MustCompile(`^[a-z_]+$`)
 
-func (s *Server) artifactsAPI(rt chi.Router) {
+func (s *Server) artifactsAPI(rt gin.IRouter) {
 	// gitlab-runner uploads the archive and each report as multipart/form-data with a "file" part.
-	rt.Post("/jobs/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) {
+	rt.POST("/jobs/:id/artifacts", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
-		j := s.jobByToken(w, r)
+		j := s.jobByToken(c)
 		if j != nil {
 			j.Seen = time.Now()
 		}
@@ -120,8 +122,10 @@ func (s *Server) artifactsAPI(rt chi.Router) {
 	})
 
 	// A running job of the same pipeline downloads the archive of a job it depends on.
-	rt.Get("/jobs/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) {
-		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	rt.GET("/jobs/:id/artifacts", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
+		id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 		token := r.Header.Get("JOB-TOKEN")
 		s.mu.Lock()
 		j := s.jobs[id]

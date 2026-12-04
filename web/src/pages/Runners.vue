@@ -1,0 +1,95 @@
+<script setup lang="ts">
+import { ref } from 'vue';
+import { del, get, type Runner } from '../api.ts';
+import Alert from '../components/Alert.vue';
+import Empty from '../components/Empty.vue';
+import Heading from '../components/Heading.vue';
+import Icon from '../components/Icon.vue';
+import { ago, stamp } from '../format.ts';
+import { usePoll } from '../poll.ts';
+
+const runners = ref<Runner[]>([]);
+const failed = ref('');
+
+// Polls so status and last contact stay current.
+const { run, error, loaded } = usePoll(async () => {
+  const data = await get<Runner[]>('/runners');
+  return () => {
+    runners.value = data;
+    return true;
+  };
+});
+run();
+
+async function remove(r: Runner) {
+  if (!confirm(`Delete runner #${r.id} ${r.name}? It stops taking jobs right away.`)) return;
+  failed.value = '';
+  try {
+    await del(`/runners/${r.id}`);
+  } catch (e) {
+    failed.value = (e as Error).message;
+  }
+  run();
+}
+</script>
+
+<template>
+  <Heading title="Runners">
+    <template #actions>
+      <RouterLink to="/admin/runners/new" class="btn gl-button btn-confirm btn-md"><span class="gl-button-text">New runner</span></RouterLink>
+    </template>
+    Runners pick up jobs by polling this server, so they can run on any machine that reaches it. A job runs on a runner that has all of its tags.
+  </Heading>
+  <Alert v-if="failed" variant="danger">{{ failed }}</Alert>
+  <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
+  <Empty v-else-if="loaded && !runners.length" title="No runners yet">Create a runner, then register it on the machine that will run the jobs.</Empty>
+  <table v-else-if="loaded" role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader"><div>Status</div></th>
+        <th role="columnheader"><div>Runner</div></th>
+        <th role="columnheader"><div>Tags</div></th>
+        <th role="columnheader"><div>Last contact</div></th>
+        <th role="columnheader"><div class="gl-block gl-text-right">Actions</div></th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      <tr v-for="r in runners" :key="r.id" role="row">
+        <td role="cell" data-label="Status">
+          <div>
+            <span v-if="r.online" class="gl-badge badge badge-pill badge-success" :title="`Last contact ${ago(r.contacted!)}`">
+              <Icon name="status-active" cls="s16 gl-badge-icon gl-badge-icon-optically-aligned" /><span class="gl-badge-content"><span class="gl-truncate">Online</span></span>
+            </span>
+            <span v-else class="gl-badge badge badge-pill badge-neutral" :title="r.contacted ? `Last contact ${ago(r.contacted)}` : undefined">
+              <Icon name="time-out" cls="s16 gl-badge-icon gl-badge-icon-optically-aligned" />
+              <span class="gl-badge-content"><span class="gl-truncate">{{ r.contacted ? 'Offline' : 'Never contacted' }}</span></span>
+            </span>
+          </div>
+        </td>
+        <td role="cell" data-label="Runner">
+          <div class="gl-flex gl-flex-col gl-gap-3">
+            <div class="gl-font-bold">#{{ r.id }} {{ r.name }}</div>
+            <div v-if="r.version" class="gl-text-subtle">Version {{ r.version }} · {{ r.executor }} · {{ r.platform }}</div>
+            <div v-if="r.ip" class="gl-text-sm gl-text-subtle"><Icon name="earth" cls="s12 gl-fill-icon-subtle" /> {{ r.ip }}</div>
+          </div>
+        </td>
+        <td role="cell" data-label="Tags">
+          <div class="gl-flex gl-flex-wrap gl-gap-2">
+            <span v-for="t in r.tags" :key="t" class="gl-badge badge badge-pill badge-info gl-inline-block gl-overflow-hidden"><span class="gl-badge-content"><span class="gl-truncate">{{ t }}</span></span></span>
+            <span v-if="r.run_untagged" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">untagged jobs</span></span>
+          </div>
+        </td>
+        <td role="cell" data-label="Last contact">
+          <div class="gl-text-subtle"><time v-if="r.contacted" :title="stamp(r.contacted)">{{ ago(r.contacted) }}</time><template v-else>Never</template></div>
+        </td>
+        <td role="cell" data-label="Actions">
+          <div class="gl-flex gl-justify-end">
+            <button type="button" class="btn gl-button btn-danger btn-md btn-danger-secondary btn-icon" title="Delete runner" aria-label="Delete runner" @click="remove(r)">
+              <Icon name="remove" cls="s16 gl-fill-current gl-button-icon" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+</template>

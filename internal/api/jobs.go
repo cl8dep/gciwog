@@ -1,0 +1,238 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"gciwog/internal/auth"
+	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
+)
+
+// traceLimit bounds one read of a log, so a huge log is fetched in parts.
+const traceLimit = 1 << 20
+
+func (s *server) jobRoutes(g gin.IRouter) {
+	g.GET("/jobs", s.listJobs)
+	g.GET("/jobs/:id", s.getJob)
+	g.GET("/jobs/:id/trace", s.getTrace)
+	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
+	g.POST("/jobs/:id/play", s.playJob)
+	g.POST("/jobs/:id/retry", s.retryJob)
+	g.POST("/jobs/:id/cancel", s.cancelJob)
+}
+
+type listJobsQuery struct {
+	Page
+	Scope string `form:"scope,default=all" binding:"oneof=all pending running finished"`
+}
+
+// listJobs godoc
+// @Summary List jobs, newest first
+// @Tags    jobs
+// @Produce json
+// @Param   page     query int    false "Page, from 1"   default(1) minimum(1)
+// @Param   per_page query int    false "Items per page" default(20) minimum(1) maximum(100)
+// @Param   scope    query string false "Which jobs" default(all) Enums(all, pending, running, finished)
+// @Success 200 {array}  JobListItem
+// @Header  200 {integer} X-Total "How many jobs match, across pages"
+// @Failure 400 {object} Error
+// @Router  /jobs [get]
+func (s *server) listJobs(c *gin.Context) {
+	var q listJobsQuery
+	if err := c.ShouldBindQuery(&q); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	js, total, err := s.store.Jobs(store.JobFilter{
+		Repos: auth.From(c.Request).Repos(), Scope: strings.TrimPrefix(q.Scope, "all"), Page: q.page(),
+	})
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	out := make([]JobListItem, 0, len(js))
+	for _, j := range js {
+		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: toPipeline(j.Pipeline)})
+	}
+	list(c, out, total)
+}
+
+// getJob godoc
+// @Summary Get a job
+// @Tags    jobs
+// @Produce json
+// @Param   id  path     int true "Job ID"
+// @Success 200 {object} JobDetail
+// @Failure 404 {object} Error
+// @Router  /jobs/{id} [get]
+func (s *server) getJob(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	p := j.Pipeline
+	down, err := s.downstream(c, []int64{j.ID})
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	out := JobDetail{
+		Job: toJob(j, down), ExitCode: j.ExitCode, Attempt: j.Attempt, Tags: orEmpty(j.Tags), Environment: j.Spec.Environment,
+		Artifacts: []Artifact{}, LogExpired: j.LogExpired, Pipeline: toPipeline(p), StageJobs: []Job{},
+		CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write),
+	}
+	if j.Started.IsZero() {
+		out.Queued = took(p.Created, j.Finished)
+	} else {
+		out.Queued = j.Started.Sub(p.Created).Seconds()
+	}
+	for _, a := range j.Artifacts {
+		out.Artifacts = append(out.Artifacts, Artifact{Type: a.Type, Filename: a.Filename, Size: a.Size, ExpireAt: timePtr(a.ExpireAt)})
+	}
+	if j.RunnerID != 0 {
+		out.Runner = &Runner{ID: j.RunnerID, Name: "deleted"}
+		s.ctl.ReadRunners(func(rs []*store.Runner) {
+			for _, r := range rs {
+				if r.ID == j.RunnerID {
+					out.Runner.Name = r.Name
+				}
+			}
+		})
+	}
+	for _, o := range p.Current() {
+		if o.Stage == j.Stage {
+			out.StageJobs = append(out.StageJobs, toJob(o, nil))
+		}
+	}
+	if latest := p.Job(j.Name); j.Retried && latest != nil {
+		out.LatestID = latest.ID
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+type traceQuery struct {
+	Offset int `form:"offset"`
+}
+
+// getTrace godoc
+// @Summary     Read a job's log from an offset
+// @Description Returns up to 1 MiB of the log from offset. A negative offset reads that many bytes from the end.
+// @Description Call again from size to follow a running job.
+// @Tags        jobs
+// @Produce     json
+// @Param       id     path  int true  "Job ID"
+// @Param       offset query int false "Where to start, in bytes; negative counts from the end"
+// @Success     200 {object} Trace
+// @Failure     404 {object} Error
+// @Router      /jobs/{id}/trace [get]
+func (s *server) getTrace(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	var q traceQuery
+	if err := c.ShouldBindQuery(&q); err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	offset := q.Offset
+	if offset < 0 {
+		size, err := s.store.TraceSize(j.ID)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		offset = max(0, size+offset)
+	}
+	data, start, size, err := s.store.Trace(j.ID, offset, traceLimit)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, Trace{Offset: start, Size: size, Next: start + len(data), Content: string(data), Complete: !pipeline.Active(j.State)})
+}
+
+// getArtifact godoc
+// @Summary Download a job's artifact
+// @Tags    jobs
+// @Produce octet-stream
+// @Param   id   path int    true "Job ID"
+// @Param   type path string true "archive, or a report type such as junit"
+// @Success 200 {file} file
+// @Failure 404 {string} string
+// @Router  /jobs/{id}/artifacts/{type} [get]
+func (s *server) getArtifact(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.job(c, jid, forge.Read); err != nil {
+		respond(c, err)
+		return
+	}
+	s.ctl.ServeArtifact(c.Writer, c.Request, jid, c.Param("type"))
+}
+
+// playJob godoc
+// @Summary Start a manual job
+// @Tags    jobs
+// @Param   id  path int true "Job ID"
+// @Success 204
+// @Failure 403 {object} Error "Needs write access to the repository"
+// @Failure 404 {object} Error
+// @Failure 409 {object} Error "The job is not manual"
+// @Router  /jobs/{id}/play [post]
+func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
+
+// retryJob godoc
+// @Summary Run a finished job again
+// @Tags    jobs
+// @Param   id  path int true "Job ID"
+// @Success 204
+// @Failure 403 {object} Error "Needs write access to the repository"
+// @Failure 404 {object} Error
+// @Failure 409 {object} Error "The job cannot be retried"
+// @Router  /jobs/{id}/retry [post]
+func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
+
+// cancelJob godoc
+// @Summary Cancel a pending or running job
+// @Tags    jobs
+// @Param   id  path int true "Job ID"
+// @Success 204
+// @Failure 403 {object} Error "Needs write access to the repository"
+// @Failure 404 {object} Error
+// @Failure 409 {object} Error "The job is not running"
+// @Router  /jobs/{id}/cancel [post]
+func (s *server) cancelJob(c *gin.Context) { s.act(c, s.ctl.Cancel) }
+
+// act runs a job action, which needs write access to the job's repository.
+func (s *server) act(c *gin.Context, do func(int64) error) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.job(c, jid, forge.Write); err != nil {
+		respond(c, err)
+		return
+	}
+	if err := do(jid); err != nil {
+		fail(c, http.StatusConflict, err.Error())
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"gciwog/internal/api"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
@@ -21,8 +22,7 @@ import (
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
 	"gciwog/internal/ui"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/gin-gonic/gin"
 )
 
 // version is set at release time with -ldflags "-X main.version=v1.2.3".
@@ -135,12 +135,15 @@ func main() {
 		}
 	}
 
-	rt := chi.NewRouter()
-	rt.Use(middleware.Recoverer)
+	gin.SetMode(gin.ReleaseMode)
+	// No request logger: runners poll every few seconds and would flood the log.
+	rt := gin.New()
+	rt.Use(gin.Recovery())
 	srv.Routes(rt)
-	ui.Routes(rt, srv, a)
+	api.Routes(rt, st, srv, a)
+	ui.Routes(rt, a)
 	log.Printf("listening on %s, UI at %s", *addr, publicURL)
-	log.Fatal(http.ListenAndServe(*addr, rt))
+	log.Fatal(http.ListenAndServe(*addr, rt.Handler()))
 }
 
 // expireLogs applies the retention now and then every hour.
