@@ -1,0 +1,409 @@
+package coordinator
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
+	"github.com/go-chi/chi/v5"
+)
+
+// The runner side speaks the GitLab job API as implemented by gitlab-runner's
+// network/gitlab.go: verify, request a job, append trace, update the job.
+
+var slugChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slug(s string) string {
+	s = strings.Trim(slugChars.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	return strings.TrimRight(s[:min(len(s), 63)], "-")
+}
+
+// Predefined are GitLab's predefined variables that make sense without GitLab. Rules see them
+// while parsing, so the IDs, known only later, are added by payload.
+func (s *Server) Predefined(p *pipeline.Pipeline) map[string]string {
+	ev := p.Event
+	namespace, name, _ := strings.Cut(ev.Repo, "/")
+	host := strings.TrimPrefix(strings.TrimPrefix(s.publicURL, "https://"), "http://")
+	source, before := p.Source, ev.Before
+	if source == "" {
+		source = "push"
+	}
+	if before == "" {
+		before = strings.Repeat("0", 40)
+	}
+	vars := map[string]string{
+		"CI": "true", "GITLAB_CI": "true", "CI_SERVER": "yes",
+		"CI_SERVER_URL": s.publicURL, "CI_SERVER_HOST": host, "CI_API_V4_URL": s.publicURL + "/api/v4",
+		"CI_TEMPLATE_REGISTRY_HOST": "registry.gitlab.com", // where GitLab's templates take their images from
+		"CI_PIPELINE_SOURCE":        source,
+		"CI_COMMIT_BEFORE_SHA":      before,
+		"CI_PROJECT_PATH":           ev.Repo, "CI_PROJECT_PATH_SLUG": slug(ev.Repo),
+		"CI_PROJECT_NAME": name, "CI_PROJECT_NAMESPACE": namespace,
+		"CI_DEFAULT_BRANCH": ev.DefaultBranch,
+		"CI_COMMIT_SHA":     ev.Sha, "CI_COMMIT_SHORT_SHA": ev.Sha[:min(8, len(ev.Sha))],
+		"CI_COMMIT_REF_NAME": ev.Ref, "CI_COMMIT_REF_SLUG": slug(ev.Ref), "CI_COMMIT_BRANCH": ev.Ref,
+		"CI_COMMIT_TITLE": ev.Title, "CI_COMMIT_AUTHOR": ev.Author,
+	}
+	if len(ev.OpenMergeRequests) > 0 {
+		var open []string
+		for _, n := range ev.OpenMergeRequests {
+			open = append(open, fmt.Sprintf("%s!%d", ev.Repo, n))
+		}
+		vars["CI_OPEN_MERGE_REQUESTS"] = strings.Join(open, ",")
+	}
+	if ev.Tag {
+		delete(vars, "CI_COMMIT_BRANCH")
+		vars["CI_COMMIT_TAG"], vars["CI_COMMIT_TAG_MESSAGE"] = ev.Ref, ev.TagMessage
+	}
+	if mr := ev.MergeRequest; mr != nil {
+		delete(vars, "CI_COMMIT_BRANCH") // GitLab leaves it out of merge request pipelines
+		iid := strconv.Itoa(mr.IID)
+		for k, v := range map[string]string{
+			"IID": iid, "ID": iid, "TITLE": mr.Title, "PROJECT_PATH": ev.Repo, "SOURCE_PROJECT_PATH": ev.Repo,
+			"SOURCE_BRANCH_NAME": ev.Ref, "SOURCE_BRANCH_SHA": ev.Sha, "SOURCE_BRANCH_PROTECTED": "false",
+			"TARGET_BRANCH_NAME": mr.TargetBranch, "TARGET_BRANCH_SHA": mr.TargetSha, "DIFF_BASE_SHA": mr.TargetSha,
+			"LABELS": strings.Join(mr.Labels, ","), "EVENT_TYPE": "detached", "DRAFT": strconv.FormatBool(mr.Draft),
+			"REF_PATH": "refs/pull/" + iid + "/head",
+		} {
+			vars["CI_MERGE_REQUEST_"+k] = v
+		}
+	}
+	return vars
+}
+
+// dependencies are the jobs whose artifacts j downloads: dependencies:, else its needs, else every earlier stage.
+func dependencies(j *pipeline.Job) []*pipeline.Job {
+	p := j.Pipeline
+	var out []*pipeline.Job
+	switch {
+	case j.Spec.Dependencies != nil:
+		for _, name := range j.Spec.Dependencies {
+			if o := p.Job(name); o != nil {
+				out = append(out, o)
+			}
+		}
+	case j.Needs != nil:
+		for _, n := range j.Needs {
+			if o := p.Job(n.Job); o != nil && n.Artifacts {
+				out = append(out, o)
+			}
+		}
+	default:
+		out = upstream(j)
+	}
+	return out
+}
+
+func orEmpty[T any](l []T) []T {
+	if l == nil {
+		return []T{}
+	}
+	return l
+}
+
+// payload builds the job definition the runner executes (spec.Job in gitlab-runner). Call it with the lock held.
+func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map[string]any {
+	p := j.Pipeline
+	vars := []map[string]any{
+		{"key": "CI_JOB_TOKEN", "value": j.Token, "public": false, "masked": true},
+		{"key": "CI_REPOSITORY_URL", "value": cloneURL, "public": false, "masked": true},
+	}
+	public := s.Predefined(p)
+	for k, v := range map[string]string{
+		"CI_JOB_ID": strconv.FormatInt(j.ID, 10), "CI_JOB_NAME": j.Name, "CI_JOB_STAGE": j.Stage, "CI_JOB_URL": s.jobURL(j),
+		"CI_JOB_STARTED_AT": j.Started.UTC().Format(time.RFC3339), "CI_JOB_TIMEOUT": strconv.Itoa(j.Spec.Timeout),
+		"CI_PIPELINE_ID": strconv.FormatInt(p.ID, 10), "CI_PIPELINE_IID": strconv.FormatInt(p.ID, 10), "CI_PIPELINE_URL": s.pipelineURL(p),
+		"CI_RUNNER_ID": strconv.FormatInt(rn.ID, 10), "CI_RUNNER_DESCRIPTION": rn.Name, "CI_RUNNER_TAGS": strings.Join(rn.Tags, ", "),
+	} {
+		public[k] = v
+	}
+	for k, v := range j.Variables {
+		public[k] = v
+	}
+	keys := make([]string, 0, len(public))
+	for k := range public {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		vars = append(vars, map[string]any{"key": k, "value": public[k], "public": true})
+	}
+
+	timeout := j.Spec.Timeout
+	if timeout == 0 {
+		timeout = 3600
+	}
+	steps := []map[string]any{
+		{"name": "script", "script": j.Script, "timeout": timeout, "when": "on_success"},
+	}
+	if len(j.After) > 0 {
+		steps = append(steps, map[string]any{"name": "after_script", "script": j.After, "timeout": 300, "when": "always"})
+	}
+	image := j.Spec.Image
+	if image == nil {
+		image = map[string]any{"name": j.Image} // saved before Spec existed
+	}
+	deps := []map[string]any{}
+	for _, d := range dependencies(j) {
+		if a := d.Archive(); a != nil {
+			// The runner downloads with this token; it is the current job's, as in GitLab.
+			deps = append(deps, map[string]any{"id": d.ID, "name": d.Name, "token": j.Token,
+				"artifacts_file": map[string]any{"filename": a.Filename, "size": a.Size}})
+		}
+	}
+	refType, refspec := "branch", "+refs/heads/"+p.Event.Ref+":refs/remotes/origin/"+p.Event.Ref
+	if p.Event.Tag {
+		refType, refspec = "tag", "+refs/tags/"+p.Event.Ref+":refs/tags/"+p.Event.Ref
+	}
+	return map[string]any{
+		"id":              j.ID,
+		"token":           j.Token,
+		"allow_git_fetch": true,
+		"job_info":        map[string]any{"name": j.Name, "stage": j.Stage, "project_id": 1, "project_name": p.Event.Repo, "pipeline_id": p.ID},
+		"git_info": map[string]any{
+			"repo_url": cloneURL, "ref": p.Event.Ref, "sha": p.Event.Sha, "before_sha": p.Event.Sha,
+			"ref_type": refType, "depth": 20, "refspecs": []string{refspec},
+		},
+		"runner_info":  map[string]any{"timeout": timeout},
+		"variables":    vars,
+		"steps":        steps,
+		"image":        image,
+		"services":     orEmpty(j.Spec.Services),
+		"artifacts":    orEmpty(j.Spec.Artifacts),
+		"cache":        orEmpty(j.Spec.Cache),
+		"credentials":  []any{},
+		"dependencies": deps,
+		"features":     map[string]any{"trace_sections": true},
+	}
+}
+
+func (s *Server) jobByToken(w http.ResponseWriter, r *http.Request) *pipeline.Job {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	j := s.jobs[id]
+	if j == nil {
+		http.NotFound(w, r)
+		return nil
+	}
+	if r.Header.Get("JOB-TOKEN") != j.Token {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return nil
+	}
+	return j
+}
+
+// runnerRequest is the body gitlab-runner sends to the runner endpoints (common.JobRequest and friends).
+type runnerRequest struct {
+	Token string `json:"token"`
+	Info  struct {
+		Version, Platform, Architecture, Executor string
+	} `json:"info"`
+}
+
+// runner authenticates a runner request and records the contact. Call it with the lock held.
+func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, *runnerRequest) {
+	var req runnerRequest
+	json.NewDecoder(r.Body).Decode(&req)
+	rn := s.runners[hashToken(req.Token)]
+	if req.Token == "" || rn == nil {
+		http.Error(w, "403 Forbidden", http.StatusForbidden)
+		return nil, nil
+	}
+	// Persist at most once a minute: runners poll every few seconds.
+	persist := time.Since(rn.Contacted) > time.Minute || rn.Version != req.Info.Version
+	rn.Contacted = time.Now()
+	if req.Info.Version != "" {
+		rn.Version, rn.Executor = req.Info.Version, req.Info.Executor
+		rn.Platform = req.Info.Platform + "/" + req.Info.Architecture
+	}
+	rn.IP = clientIP(r)
+	if persist {
+		if err := s.store.UpdateRunnerContact(rn); err != nil {
+			log.Printf("runner %d: saving contact: %v", rn.ID, err)
+		}
+	}
+	return rn, &req
+}
+
+// clientIP is for display only: behind a proxy the address comes from its headers.
+func clientIP(r *http.Request) string {
+	if ip := r.Header.Get("Cf-Connecting-Ip"); ip != "" {
+		return ip
+	}
+	if ip, _, ok := strings.Cut(r.Header.Get("X-Forwarded-For"), ","); ok || ip != "" {
+		return strings.TrimSpace(ip)
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+// runnerAPI serves the subset of the GitLab job API that gitlab-runner needs.
+func (s *Server) runnerAPI(rt chi.Router) {
+	rt.Post("/runners/verify", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		rn, _ := s.runner(w, r)
+		if rn == nil {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"id": rn.ID})
+	})
+
+	// gitlab-runner unregister: the runner removes itself.
+	rt.Delete("/runners", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		rn, _ := s.runner(w, r)
+		s.mu.Unlock()
+		if rn == nil {
+			return
+		}
+		if err := s.DeleteRunner(rn.ID); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Runner managers (one per machine sharing a token) are not tracked, so there is nothing to remove.
+	rt.Delete("/runners/managers", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		rn, _ := s.runner(w, r)
+		s.mu.Unlock()
+		if rn != nil {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
+
+	rt.Post("/jobs/request", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		rn, _ := s.runner(w, r)
+		if rn == nil {
+			s.mu.Unlock()
+			return
+		}
+		j := s.next(rn)
+		if j != nil {
+			j.State, j.Started, j.Seen, j.RunnerID = pipeline.Running, time.Now(), time.Now(), rn.ID
+			s.save(j)
+		}
+		s.mu.Unlock()
+		if j == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		// Forge clone URLs carry short-lived tokens, so they are made when the job starts.
+		p := j.Pipeline
+		cloneURL := p.CloneURL
+		if p.Forge != nil {
+			var err error
+			if cloneURL, err = p.Forge.CloneURL(p.Event); err != nil {
+				log.Printf("job %d: clone URL: %v; back to pending", j.ID, err)
+				s.mu.Lock()
+				j.State, j.Started, j.RunnerID = pipeline.Pending, time.Time{}, 0
+				s.save(j)
+				s.mu.Unlock()
+				http.Error(w, "forge unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		s.mu.Lock()
+		body := s.payload(j, rn, cloneURL)
+		s.mu.Unlock()
+		log.Printf("job %d (%s) -> runner %d (%s)", j.ID, j.Name, rn.ID, rn.Name)
+		s.report(j, pipeline.Running)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(body)
+	})
+
+	rt.Patch("/jobs/{id}/trace", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		j := s.jobByToken(w, r)
+		if j == nil {
+			return
+		}
+		j.Seen = time.Now()
+		var start, end int
+		if _, err := fmt.Sscanf(r.Header.Get("Content-Range"), "%d-%d", &start, &end); err != nil {
+			http.Error(w, "bad Content-Range", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Job-Status", j.State) // "canceling" asks the runner to stop, running after_script first
+		if start != len(j.Trace) {
+			w.Header().Set("Range", fmt.Sprintf("0-%d", len(j.Trace)))
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		buf, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err := s.store.AppendTrace(j.ID, start, buf); err != nil {
+			log.Printf("job %d: saving log: %v", j.ID, err)
+			http.Error(w, "storage error", http.StatusInternalServerError)
+			return
+		}
+		j.Trace = append(j.Trace, buf...)
+		w.Header().Set("Range", fmt.Sprintf("0-%d", len(j.Trace)))
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	rt.Put("/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			State         string `json:"state"`
+			FailureReason string `json:"failure_reason"`
+			ExitCode      int    `json:"exit_code"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.mu.Lock()
+		j := s.jobByToken(w, r)
+		if j == nil {
+			s.mu.Unlock()
+			return
+		}
+		j.Seen = time.Now()
+		final := req.State == pipeline.Success || req.State == pipeline.Failed || req.State == pipeline.Canceled
+		finished := final && (j.State == pipeline.Running || j.State == pipeline.Canceling)
+		// A release is created after the script passed, like GitLab's release step; the job finishes then.
+		releasing := finished && j.State == pipeline.Running && req.State == pipeline.Success && j.Spec.Release != nil
+		var changed []change
+		switch {
+		case releasing:
+		case finished && j.State == pipeline.Canceling:
+			changed = s.finish(j, pipeline.Canceled, "", req.ExitCode)
+		case finished:
+			changed = s.finish(j, req.State, req.FailureReason, req.ExitCode)
+		}
+		w.Header().Set("Job-Status", j.State)
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+
+		if releasing {
+			go s.release(j, req.ExitCode)
+			return
+		}
+		if !finished {
+			return
+		}
+		log.Printf("job %d (%s) finished: %s %s (exit %d)", j.ID, j.Name, j.State, j.FailureReason, req.ExitCode)
+		s.reportAll(changed)
+	})
+
+	s.artifactsAPI(rt)
+}

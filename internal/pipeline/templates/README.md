@@ -1,0 +1,1 @@
+GitLab's CI templates (`lib/gitlab/ci/templates` of GitLab CE at the commit in `REVISION`), bundled unmodified for `include: template:`. MIT licensed, see `LICENSE`. To update, copy the `.yml` files from a newer CE checkout and update `REVISION`.

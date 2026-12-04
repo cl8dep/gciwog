@@ -1,0 +1,20 @@
+# Repository labels. Apply with scripts/labels.sh. The release notes group pull requests by these (.github/release.yml).
+- {name: breaking-change, color: b60205, description: "Changes behavior or settings that users rely on"}
+- {name: security, color: d93f0b, description: "Fixes or hardens something security related"}
+- {name: enhancement, color: 0e8a16, description: "New feature or improvement"}
+- {name: keyword, color: 1d76db, description: "Support for a .gitlab-ci.yml keyword"}
+- {name: forge, color: 5319e7, description: "A forge integration (GitHub, ...)"}
+- {name: bug, color: d73a4a, description: "Something does not work as documented"}
+- {name: performance, color: fbca04, description: "Faster, or uses less memory"}
+- {name: ui, color: c5def5, description: "Web UI"}
+- {name: documentation, color: 0075ca, description: "README, wiki or code docs"}
+- {name: dependencies, color: 0366d6, description: "Updates a dependency"}
+- {name: ci, color: ededed, description: "Build, release or repository automation"}
+- {name: skip-changelog, color: ffffff, description: "Leave out of the release notes"}
+- {name: triage, color: e4e669, description: "Needs a first look from a maintainer"}
+- {name: question, color: d876e3, description: "Needs more information"}
+- {name: good first issue, color: 7057ff, description: "Small and well scoped, good for newcomers"}
+- {name: help wanted, color: 008672, description: "Maintainers would welcome a pull request"}
+- {name: duplicate, color: cfd3d7, description: "Already reported"}
+- {name: wontfix, color: ffffff, description: "Will not be worked on"}
+- {name: invalid, color: e4e669, description: "Not a problem with gciwog"}

@@ -1,0 +1,36 @@
+# A small pipeline that shows stages, needs, artifacts, a matrix and a manual job.
+stages: [build, test, deploy]
+
+default:
+  image: alpine:3.22
+
+build:
+  stage: build
+  script:
+    - mkdir -p out
+    - echo "built $CI_COMMIT_SHORT_SHA on $CI_COMMIT_REF_NAME" > out/build.txt
+  artifacts:
+    paths: [out/]
+    expire_in: 1 day
+
+test:
+  stage: test
+  needs: [build]
+  parallel:
+    matrix:
+      - SUITE: [unit, integration]
+  script:
+    - cat out/build.txt
+    - echo "running $SUITE tests"
+
+lint:
+  stage: test
+  needs: []
+  script: echo "lint ok"
+  allow_failure: true
+
+deploy:
+  stage: deploy
+  when: manual
+  environment: production
+  script: echo "deploying $CI_COMMIT_SHORT_SHA"

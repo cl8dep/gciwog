@@ -1,0 +1,518 @@
+// Package coordinator turns forge webhooks into pipelines, hands their jobs to
+// gitlab-runner through the GitLab job API and reports results back to the forge.
+package coordinator
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
+	"github.com/go-chi/chi/v5"
+)
+
+// ConfigPath is where pipelines are read from in each repo.
+const ConfigPath = ".gitlab-ci.yml"
+
+type Options struct {
+	PublicURL    string
+	ArtifactsDir string                 // where uploaded artifacts are kept
+	Forges       map[string]forge.Forge // name used in /hooks/{name} -> implementation
+	Store        *store.Store
+}
+
+type Server struct {
+	publicURL    string
+	artifactsDir string
+	forges       map[string]forge.Forge
+	store        *store.Store
+
+	// shortcut: everything, logs included, is kept in memory as well as in the store;
+	// bounded by log retention, fine for a PoC, page from the store when it grows.
+	mu        sync.Mutex
+	pipelines []*pipeline.Pipeline
+	jobs      map[int64]*pipeline.Job
+	lastJobID int64
+	runners   map[string]*store.Runner // by token hash
+}
+
+// New creates a coordinator and loads the pipelines saved in the store.
+func New(o Options) (*Server, error) {
+	s := &Server{
+		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, runners: map[string]*store.Runner{},
+	}
+	rs, err := o.Store.Runners()
+	if err != nil {
+		return nil, fmt.Errorf("loading runners: %w", err)
+	}
+	for _, r := range rs {
+		s.runners[r.TokenHash] = r
+	}
+	ps, err := o.Store.Load()
+	if err != nil {
+		return nil, fmt.Errorf("loading pipelines: %w", err)
+	}
+	for _, p := range ps {
+		p.Forge = s.forges[p.ForgeName]
+		if p.ForgeName != "" && p.Forge == nil {
+			log.Printf("pipeline %d: forge %q is not configured, its jobs will not run", p.ID, p.ForgeName)
+		}
+		// A crash may have left a pipeline between saving and sending pending statuses.
+		p.Ready = true
+		for _, j := range p.Jobs {
+			s.jobs[j.ID] = j
+			s.lastJobID = max(s.lastJobID, j.ID)
+			j.Seen = time.Now() // give a running job's runner time to report again before it counts as lost
+		}
+	}
+	s.pipelines = ps
+	for _, p := range ps {
+		if p.Source == "parent_pipeline" {
+			if t := s.jobs[p.ParentJob]; t != nil {
+				p.Prefix = prefix(t.Pipeline) + t.Name + "/"
+			}
+		}
+	}
+	// A trigger job that was running when the server stopped may not have made its pipeline yet.
+	for _, j := range s.jobs {
+		if j.Spec.Trigger != nil && j.State == pipeline.Running && !slices.ContainsFunc(ps, func(p *pipeline.Pipeline) bool { return p.ParentJob == j.ID }) {
+			j.State = pipeline.Pending
+			s.save(j)
+		}
+	}
+	s.mu.Lock() // advance may start trigger jobs, which take the lock
+	for _, p := range ps {
+		s.advance(p)
+	}
+	s.mu.Unlock()
+	log.Printf("loaded %d pipelines, %d jobs, %d runners", len(ps), len(s.jobs), len(s.runners))
+	return s, nil
+}
+
+// save persists a job's state. Call it with the lock held.
+func (s *Server) save(j *pipeline.Job) {
+	if err := s.store.UpdateJob(j); err != nil {
+		log.Printf("job %d: saving state: %v", j.ID, err)
+	}
+}
+
+// ExpireLogs deletes the logs and artifacts of jobs that finished before cutoff.
+func (s *Server) ExpireLogs(cutoff time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids, err := s.store.ExpireLogs(cutoff)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if j := s.jobs[id]; j != nil {
+			j.Trace, j.LogExpired = nil, true
+			if j.Artifacts != nil {
+				if err := os.RemoveAll(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10))); err != nil {
+					log.Printf("job %d: deleting artifacts: %v", id, err)
+					continue
+				}
+				j.Artifacts = nil
+				s.save(j)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		log.Printf("expired the logs of %d jobs finished before %s", len(ids), cutoff.Format(time.DateTime))
+	}
+	return nil
+}
+
+// Routes registers the runner API and the forge webhooks.
+func (s *Server) Routes(rt chi.Router) {
+	rt.Route("/api/v4", s.runnerAPI)
+	rt.Post("/hooks/{forge}", s.webhook)
+}
+
+// Read gives fn a consistent view of all pipelines and jobs. fn must not keep references
+// or call back into the server.
+func (s *Server) Read(fn func(pipelines []*pipeline.Pipeline, jobs map[int64]*pipeline.Job)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s.pipelines, s.jobs)
+}
+
+// Add assigns IDs, saves and queues a pipeline.
+func (s *Server) Add(p *pipeline.Pipeline) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p.ID = int64(len(s.pipelines) + 1)
+	nextID := s.lastJobID
+	for _, j := range p.Jobs {
+		nextID++
+		j.ID, j.Token, j.Pipeline = nextID, randToken(), p
+	}
+	if err := s.store.InsertPipeline(p); err != nil {
+		return fmt.Errorf("saving pipeline: %w", err)
+	}
+	s.lastJobID = nextID
+	for _, j := range p.Jobs {
+		s.jobs[j.ID] = j
+	}
+	s.pipelines = append(s.pipelines, p)
+	s.advance(p) // first-stage manual jobs, and jobs with nothing upstream that do not run
+	log.Printf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error)
+	return nil
+}
+
+func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("forge")
+	f := s.forges[name]
+	if f == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ev, err := f.ParseWebhook(r)
+	if err != nil {
+		log.Printf("webhook %s rejected: %v", name, err)
+		http.Error(w, err.Error(), http.StatusUnauthorized)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	if ev != nil {
+		go s.start(name, f, *ev)
+	}
+}
+
+func (s *Server) start(name string, f forge.Forge, ev forge.Event) {
+	p := &pipeline.Pipeline{ForgeName: name, Forge: f, Event: ev, Created: time.Now(), Source: "push"}
+	switch {
+	case ev.MergeRequest != nil:
+		p.Source = "merge_request_event"
+	case !ev.Tag: // tags have no merge requests
+		open, err := f.OpenMergeRequests(ev)
+		if err != nil {
+			log.Printf("%s@%s: open merge requests: %v", ev.Repo, ev.Ref, err) // CI_OPEN_MERGE_REQUESTS stays unset
+		}
+		p.Event.OpenMergeRequests = open
+	}
+	data, err := f.ReadFile(ev, ConfigPath)
+	if errors.Is(err, forge.ErrNotFound) {
+		log.Printf("%s@%.8s has no %s, skipping", ev.Repo, ev.Sha, ConfigPath)
+		return
+	}
+	if err == nil {
+		var cfg *pipeline.Config
+		if cfg, err = pipeline.ParseConfig(data, s.parseContext(p, f)); err == nil {
+			p.Apply(cfg)
+		}
+	}
+	if errors.Is(err, pipeline.ErrFiltered) {
+		log.Printf("%s@%.8s: %v", ev.Repo, ev.Sha, err)
+		return
+	}
+	if err != nil {
+		p.Error = err.Error()
+	}
+	if err := s.launch(p); err != nil {
+		log.Printf("%s@%.8s: %v", ev.Repo, ev.Sha, err)
+	}
+}
+
+// upstream is what j waits for: its needs, or every job of the earlier stages.
+func upstream(j *pipeline.Job) []*pipeline.Job {
+	var out []*pipeline.Job
+	if j.Needs != nil {
+		for _, n := range j.Needs {
+			if o := j.Pipeline.Job(n.Job); o != nil {
+				out = append(out, o)
+			}
+		}
+		return out
+	}
+	for _, o := range j.Pipeline.Current() {
+		if o.Stage == j.Stage { // jobs are ordered by stage
+			break
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// gate reports whether everything j waits for is over, whether any of it failed, and whether any was canceled.
+// A manual job holds up later stages unless it may fail, and always holds up the jobs that need it.
+func gate(j *pipeline.Job) (done, failed, canceled bool) {
+	for _, o := range upstream(j) {
+		switch {
+		case pipeline.Active(o.State):
+			return false, false, false
+		case o.State == pipeline.Manual && (!o.AllowFailure || j.Needs != nil):
+			return false, false, false
+		case o.State == pipeline.Failed && !o.AllowFailure:
+			failed = true
+		case o.State == pipeline.Skipped && j.Needs != nil:
+			failed = true // what it needs never ran
+		case o.State == pipeline.Canceled:
+			canceled = true
+		}
+	}
+	return true, failed, canceled
+}
+
+type change struct {
+	job   *pipeline.Job
+	state string
+}
+
+func states(jobs []*pipeline.Job) []change {
+	out := make([]change, len(jobs))
+	for i, j := range jobs {
+		out[i] = change{j, j.State}
+	}
+	return out
+}
+
+// advance settles the pending jobs whose upstream is over: by their when:, they stay pending
+// to run, wait for someone to start them, or are skipped. Call it with the lock held.
+func (s *Server) advance(p *pipeline.Pipeline) (changed []change) {
+	for again := true; again; {
+		again = false
+		for _, j := range p.Current() {
+			if j.State != pipeline.Pending {
+				continue
+			}
+			done, failed, canceled := gate(j)
+			if !done {
+				continue
+			}
+			// A canceled job did not fail: on_failure jobs do not run for it, on_success ones do not either.
+			next := ""
+			switch j.When {
+			case "on_success":
+				if failed || canceled {
+					next = pipeline.Skipped
+				}
+			case "on_failure":
+				if !failed {
+					next = pipeline.Skipped
+				}
+			case pipeline.Manual:
+				next = pipeline.Manual
+				if failed || canceled {
+					next = pipeline.Skipped
+				}
+			}
+			switch {
+			case next != "":
+				j.State = next
+				s.save(j)
+				changed = append(changed, change{j, next})
+				again = true
+			case j.Spec.Trigger != nil && p.Ready:
+				changed = append(changed, s.startTrigger(j))
+			}
+		}
+	}
+	return changed
+}
+
+// next returns a pending job that runner r can take and whose upstream is over. Call it with the lock held.
+func (s *Server) next(r *store.Runner) *pipeline.Job {
+	for _, p := range s.pipelines {
+		if !p.Ready || (p.ForgeName != "" && p.Forge == nil) {
+			continue
+		}
+		for _, j := range p.Current() {
+			if j.State != pipeline.Pending || j.Spec.Trigger != nil || !canRun(r, j) {
+				continue
+			}
+			if done, _, _ := gate(j); done {
+				return j
+			}
+		}
+	}
+	return nil
+}
+
+// canRun follows GitLab: the runner needs every tag of the job, and untagged jobs need run_untagged.
+func canRun(r *store.Runner, j *pipeline.Job) bool {
+	if len(j.Tags) == 0 {
+		return r.RunUntagged
+	}
+	for _, t := range j.Tags {
+		if !slices.Contains(r.Tags, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// finish records a job's final state and settles what depended on it. Call it with the lock
+// held and report the returned changes to the forge after releasing it.
+func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []change {
+	j.State, j.Finished = state, time.Now()
+	j.FailureReason, j.ExitCode = reason, exitCode
+	s.save(j)
+	out := []change{{j, state}}
+	retried := false
+	if state == pipeline.Failed && autoRetry(j) {
+		if n, err := s.retry(j); err != nil {
+			log.Printf("job %d: retry: %v", j.ID, err)
+		} else {
+			out = append(out, change{n, pipeline.Pending})
+			retried = true
+		}
+	}
+	if state == pipeline.Failed && !retried && !j.Warning() && j.Pipeline.AutoCancel.OnJobFailure == "all" {
+		log.Printf("job %d (%s) failed, canceling pipeline %d (auto_cancel:on_job_failure)", j.ID, j.Name, j.Pipeline.ID)
+		out = append(out, s.cancelAll(j.Pipeline)...)
+	}
+	out = append(out, s.advance(j.Pipeline)...)
+	return append(out, s.settle(j.Pipeline)...)
+}
+
+// Play starts a manual job.
+func (s *Server) Play(id int64) error {
+	s.mu.Lock()
+	j := s.jobs[id]
+	if j == nil || j.State != pipeline.Manual {
+		s.mu.Unlock()
+		return fmt.Errorf("job %d is not waiting to be started", id)
+	}
+	j.State, j.When = pipeline.Pending, "on_success" // its upstream already passed
+	s.save(j)
+	s.mu.Unlock()
+	log.Printf("job %d (%s) started by hand", j.ID, j.Name)
+	s.report(j, pipeline.Pending)
+	return nil
+}
+
+// LostAfter is how long a running job may go without hearing from its runner.
+const LostAfter = 10 * time.Minute
+
+// FailLostJobs fails running jobs whose runner stopped reporting, e.g. because it was shut down.
+func (s *Server) FailLostJobs() {
+	var out []change
+	s.mu.Lock()
+	for _, j := range s.jobs {
+		if j.Spec.Trigger != nil || time.Since(j.Seen) <= LostAfter {
+			continue
+		}
+		switch j.State {
+		case pipeline.Running:
+			log.Printf("job %d (%s): no news from its runner for %s, failing it", j.ID, j.Name, LostAfter)
+			out = append(out, s.finish(j, pipeline.Failed, "stuck_or_timeout_failure", 0)...)
+		case pipeline.Canceling:
+			out = append(out, s.finish(j, pipeline.Canceled, "", 0)...)
+		}
+	}
+	s.mu.Unlock()
+	s.reportAll(out)
+}
+
+// CreateRunner registers a runner and returns its authentication token, which is stored only as a hash.
+func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (string, error) {
+	token := "glrt-" + randToken() // the prefix makes gitlab-runner register use the authentication token flow
+	r := &store.Runner{Name: name, TokenHash: hashToken(token), Tags: tags, RunUntagged: runUntagged, Created: time.Now()}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.store.InsertRunner(r); err != nil {
+		return "", err
+	}
+	s.runners[r.TokenHash] = r
+	log.Printf("runner %d (%s) created", r.ID, r.Name)
+	return token, nil
+}
+
+// DeleteRunner removes a runner; it gets 403 on its next request. Jobs it is running keep their job tokens.
+func (s *Server) DeleteRunner(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for h, r := range s.runners {
+		if r.ID == id {
+			if err := s.store.DeleteRunner(id); err != nil {
+				return err
+			}
+			delete(s.runners, h)
+			log.Printf("runner %d (%s) deleted", r.ID, r.Name)
+			return nil
+		}
+	}
+	return nil
+}
+
+// ReadRunners gives fn the registered runners, oldest first. fn must not keep them.
+func (s *Server) ReadRunners(fn func([]*store.Runner)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rs := make([]*store.Runner, 0, len(s.runners))
+	for _, r := range s.runners {
+		rs = append(rs, r)
+	}
+	slices.SortFunc(rs, func(a, b *store.Runner) int { return int(a.ID - b.ID) })
+	fn(rs)
+}
+
+// PublicURL is where runners and browsers reach this server.
+func (s *Server) PublicURL() string { return s.publicURL }
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Server) pipelineURL(p *pipeline.Pipeline) string {
+	return fmt.Sprintf("%s/pipelines/%d", s.publicURL, p.ID)
+}
+
+func (s *Server) jobURL(j *pipeline.Job) string {
+	return fmt.Sprintf("%s/jobs/%d", s.publicURL, j.ID)
+}
+
+// setStatus calls the forge. Never call it with the lock held.
+func (s *Server) setStatus(p *pipeline.Pipeline, st forge.Status) {
+	if p.Forge == nil {
+		return
+	}
+	if err := p.Forge.SetStatus(p.Event, st); err != nil {
+		log.Printf("pipeline %d: status %s=%s failed: %v", p.ID, st.Context, st.State, err)
+	}
+}
+
+// report sends a job's state as a commit status. Allowed failures and optional manual jobs
+// count as passed, as they do for the pipeline.
+func (s *Server) report(j *pipeline.Job, state string) {
+	desc := map[string]string{
+		pipeline.Pending: "queued", pipeline.Running: "running", pipeline.Success: "passed",
+		pipeline.Failed: "failed", pipeline.Skipped: "skipped", pipeline.Canceling: "canceling", pipeline.Canceled: "canceled",
+	}[state]
+	switch {
+	case state == pipeline.Failed && j.AllowFailure:
+		state, desc = pipeline.Success, "failed, allowed to fail"
+	case state == pipeline.Manual && j.AllowFailure:
+		state, desc = pipeline.Success, "manual job, not started"
+	case state == pipeline.Manual:
+		state, desc = pipeline.Pending, "manual job, waiting to be started"
+	}
+	s.setStatus(j.Pipeline, forge.Status{Context: prefix(j.Pipeline) + j.Name, State: state, Description: desc, TargetURL: s.jobURL(j)})
+}
+
+func (s *Server) reportAll(cs []change) {
+	for _, c := range cs {
+		s.report(c.job, c.state)
+	}
+}
+
+func randToken() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}

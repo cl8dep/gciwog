@@ -1,0 +1,126 @@
+// The sidebar that Layouts::PanelSidebarComponent renders in the static panel's sidebar region.
+// The resizer sets the width of a resizable one, see panel_sidebar.js
+.panel-sidebar-nav {
+  @apply gl-relative;
+  @apply gl-flex;
+  @apply gl-min-h-0;
+  @apply gl-flex-col;
+  @apply gl-overflow-clip;
+  @apply gl-border-r;
+  @apply gl-bg-default;
+  flex: 1 1 auto;
+  width: var(--panel-sidebar-width);
+}
+
+// The portal wrappers of vue_shared/components/panel_sidebar_portal.vue
+.panel-sidebar-body > .vue-portal-target,
+.panel-sidebar-actions-portal-target,
+.panel-sidebar-actions-portal-target > .vue-portal-target {
+  @apply gl-contents;
+}
+
+// Keeps its width while the sidebar collapses or expands, so the content doesn't reflow
+.panel-sidebar-inner {
+  @apply gl-flex;
+  @apply gl-min-h-0;
+  @apply gl-flex-col;
+  flex: 1 1 auto;
+  width: var(--panel-sidebar-width);
+}
+
+.panel-sidebar-header {
+  padding-inline: $panel-header-inner-padding-x;
+  min-height: $panel-header-inner-height;
+}
+
+.panel-sidebar-nav.panel-sidebar-transitions {
+  @apply gl-transition-all;
+  @apply gl-duration-medium;
+  @apply motion-reduce:gl-transition-none;
+}
+
+// An expanding sidebar is visible right away, so its close button can take focus
+.panel-sidebar-nav.panel-sidebar-transitions:not(.panel-sidebar-collapsed, .panel-sidebar-resizing) {
+  transition-property: width, border-width;
+  @apply motion-reduce:gl-transition-none;
+}
+
+.panel-sidebar-nav.panel-sidebar-resizing {
+  @apply gl-transition-none;
+}
+
+@mixin panel-sidebar-collapsed {
+  @apply gl-invisible;
+  @apply gl-border-r-0;
+  width: 0;
+}
+
+@mixin panel-sidebar-open {
+  @apply gl-visible;
+  @apply gl-border-r;
+  width: var(--panel-sidebar-width);
+}
+
+// The state classes match Layouts::StaticPanelComponent and panel_sidebar.js,
+// and are set on both the sidebar and the open toggle. Without one, the sidebar is open on `xl`
+// panels only, and a remembered open sidebar closes below `lg`, where it overlays the content.
+.panel-sidebar-nav:not(.panel-sidebar-expanded) {
+  @include panel-sidebar-collapsed;
+}
+
+@include gl-container-width-up(lg, content-panels) {
+  .panel-sidebar-nav.panel-sidebar-remembered-open {
+    @include panel-sidebar-open;
+  }
+}
+
+@include gl-container-width-up(xl, content-panels) {
+  .panel-sidebar-nav:not(.panel-sidebar-collapsed, .panel-sidebar-expanded, .panel-sidebar-remembered-open) {
+    @include panel-sidebar-open;
+  }
+}
+
+// The open toggle is the first item in the panel header bar, with a divider after the
+// button. Its start margin puts it next to the panel edge.
+.panel-sidebar-toggle {
+  @apply gl-flex;
+  @apply gl-shrink-0;
+  @apply gl-items-center;
+  @apply gl-gap-3;
+  width: calc(#{$gl-button-small-size} + var(--gl-spacing-scale-3) + 1px);
+  margin-inline-start: calc(#{$panel-header-inner-padding-x} - var(--container-padding-x));
+}
+
+.panel-sidebar-toggle.panel-sidebar-transitions {
+  @apply gl-transition-all;
+  @apply gl-duration-medium;
+  @apply motion-reduce:gl-transition-none;
+}
+
+@mixin panel-sidebar-toggle-hidden {
+  @apply gl-invisible;
+  @apply gl-overflow-hidden;
+  @apply gl-opacity-0;
+  width: 0;
+  margin-inline-start: 0;
+  margin-inline-end: calc(var(--gl-spacing-scale-3) * -1);
+}
+
+// Hides the open toggle while the sidebar is open. Below `lg` the sidebar overlays the
+// content, so the toggle keeps its room and the breadcrumbs stay in place.
+.panel-sidebar-toggle.panel-sidebar-expanded {
+  @apply gl-invisible;
+}
+
+@include gl-container-width-up(lg, content-panels) {
+  .panel-sidebar-toggle.panel-sidebar-expanded,
+  .panel-sidebar-toggle.panel-sidebar-remembered-open {
+    @include panel-sidebar-toggle-hidden;
+  }
+}
+
+@include gl-container-width-up(xl, content-panels) {
+  .panel-sidebar-toggle:not(.panel-sidebar-collapsed, .panel-sidebar-expanded, .panel-sidebar-remembered-open) {
+    @include panel-sidebar-toggle-hidden;
+  }
+}

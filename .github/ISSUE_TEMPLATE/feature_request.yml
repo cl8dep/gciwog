@@ -1,0 +1,21 @@
+name: Feature request
+description: A keyword, forge or feature gciwog does not support yet.
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How it should work. For a `.gitlab-ci.yml` keyword, link GitLab's documentation for it.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use or other approaches you considered.

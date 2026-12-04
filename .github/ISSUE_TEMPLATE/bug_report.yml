@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as documented, or differs from GitLab CI.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Vulnerabilities go through the [security policy](https://github.com/cl8dep/gciwog/security/policy), not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: pipeline
+    attributes:
+      label: Pipeline
+      description: The smallest `.gitlab-ci.yml` that shows the problem. Remove secrets.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: gciwog's output and the job log, if relevant. Remove secrets.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: gciwog version
+      description: Output of `gciwog -version`.
+    validations:
+      required: true
+  - type: input
+    id: runner
+    attributes:
+      label: gitlab-runner version and executor
+      placeholder: v19.6.2, docker
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installed from
+      options:
+        - Docker image
+        - Release binary
+        - Built from source
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - SQLite
+        - PostgreSQL

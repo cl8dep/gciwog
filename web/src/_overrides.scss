@@ -1,0 +1,3 @@
+// The few differences from GitLab: product branding, and the job log scrolls in its own box.
+.brand-logo .product-logo { width: 24px; height: 24px; }
+.build-page .job-log { max-height: calc(100vh - 280px); overflow: auto; }

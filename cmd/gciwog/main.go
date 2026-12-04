@@ -1,0 +1,154 @@
+// Command gciwog is a forge-agnostic CI server: it receives forge webhooks, runs
+// .gitlab-ci.yml jobs on an unmodified gitlab-runner, reports statuses back and
+// serves a web UI.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gciwog/internal/auth"
+	"gciwog/internal/coordinator"
+	"gciwog/internal/forge"
+	"gciwog/internal/forge/github"
+	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
+	"gciwog/internal/ui"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+)
+
+// version is set at release time with -ldflags "-X main.version=v1.2.3".
+var version = "dev"
+
+func main() {
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	configPath := flag.String("config", "gciwog.yaml", "settings file; optional unless set")
+	addr := flag.String("addr", ":8080", "listen address")
+	ci := flag.String("ci", ".gitlab-ci.yml", "pipeline file (local mode)")
+	repo := flag.String("repo", "", "git URL to build once without a forge (local mode)")
+	ref := flag.String("ref", "main", "branch (local mode)")
+	sha := flag.String("sha", "", "commit (local mode)")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("gciwog", version)
+		return
+	}
+	explicit := false
+	flag.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "config" })
+	cfg, err := loadConfig(*configPath, explicit)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	publicURL := strings.TrimSuffix(os.Getenv("PUBLIC_URL"), "/")
+	if publicURL == "" {
+		publicURL = "http://localhost" + *addr
+	}
+
+	forges := map[string]forge.Forge{}
+	var login forge.Login
+	if os.Getenv("GITHUB_APP_ID") != "" {
+		gh, err := github.New(os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"), os.Getenv("GITHUB_WEBHOOK_SECRET"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		forges["github"] = gh
+		log.Printf("github: webhook at %s/hooks/github", publicURL)
+		if id, secret := os.Getenv("GITHUB_CLIENT_ID"), os.Getenv("GITHUB_CLIENT_SECRET"); id != "" || secret != "" {
+			if id == "" || secret == "" {
+				log.Fatal("GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET go together")
+			}
+			gh.EnableLogin(id, secret)
+			login = gh
+			log.Printf("github: sign in with callback URL %s/auth/callback", publicURL)
+		}
+	}
+
+	st, err := store.Open(cfg.Database)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer st.Close()
+	a := auth.New(login, st, cfg.Admins, publicURL)
+	switch {
+	case !a.Enabled():
+		log.Printf("sign in is not set up: the UI only answers requests from this machine")
+	case len(cfg.Admins) == 0:
+		log.Printf("no admins in the settings: nobody can manage runners")
+	}
+	go a.ExpireSessions()
+	srv, err := coordinator.New(coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if days := cfg.Retention.LogsDays; days > 0 {
+		log.Printf("logs are kept for %d days", days)
+		go expireLogs(srv, time.Duration(days)*24*time.Hour)
+	}
+	go func() {
+		for range time.Tick(time.Minute) {
+			srv.FailLostJobs()
+		}
+	}()
+	go func() {
+		for ; ; time.Sleep(time.Hour) {
+			srv.ExpireArtifacts(time.Now())
+		}
+	}()
+
+	if *repo != "" {
+		data, err := os.ReadFile(*ci)
+		if err != nil {
+			log.Fatal(err)
+		}
+		// Local includes and rules:exists see the files next to the pipeline file.
+		dir := filepath.Dir(*ci)
+		p := &pipeline.Pipeline{CloneURL: *repo, Event: forge.Event{Repo: *repo, Ref: *ref, Sha: *sha, DefaultBranch: *ref}, Created: time.Now(), Ready: true, Source: "push"}
+		cfg, err := pipeline.ParseConfig(data, &pipeline.Context{
+			Vars:     srv.Predefined(p),
+			ReadFile: func(path string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, filepath.FromSlash(path))) },
+			ListFiles: func() (files []string, err error) {
+				err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+					if err == nil && !d.IsDir() {
+						rel, _ := filepath.Rel(dir, path)
+						files = append(files, filepath.ToSlash(rel))
+					}
+					return err
+				})
+				return files, err
+			},
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		p.Apply(cfg)
+		if err := srv.Add(p); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	rt := chi.NewRouter()
+	rt.Use(middleware.Recoverer)
+	srv.Routes(rt)
+	ui.Routes(rt, srv, a)
+	log.Printf("listening on %s, UI at %s", *addr, publicURL)
+	log.Fatal(http.ListenAndServe(*addr, rt))
+}
+
+// expireLogs applies the retention now and then every hour.
+func expireLogs(srv *coordinator.Server, keep time.Duration) {
+	for {
+		if err := srv.ExpireLogs(time.Now().Add(-keep)); err != nil {
+			log.Printf("log retention: %v", err)
+		}
+		time.Sleep(time.Hour)
+	}
+}
