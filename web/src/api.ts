@@ -1,0 +1,70 @@
+// Types mirror internal/api/types.go; the API spec is at /api/v1/swagger.json.
+import { ref } from 'vue';
+
+export interface User { login: string; name: string; admin: boolean; local: boolean }
+export interface Author { id?: string; name: string; avatar?: string }
+export interface MergeRequest { iid: number; title: string; url: string; target_branch: string }
+export interface PipelineRef { id: number; repo: string; status: string }
+export interface Stage { name: string; status: string; jobs?: Job[] }
+export interface Artifact { type: string; filename: string; size: number; expire_at?: string }
+export interface Pipeline {
+  id: number; title: string; status: string; repo: string; ref: string; tag: boolean; sha: string
+  commit_url?: string; author?: Author; source: string; forge?: string; error?: string
+  created: string; finished?: string; duration: number; merge_request?: MergeRequest; job_count: number; stages: Stage[]
+}
+export interface Job {
+  id: number; name: string; stage: string; status: string; when: string; allow_failure: boolean; image?: string
+  started?: string; finished?: string; duration: number; failure_reason?: string; retried?: boolean
+  downstream?: PipelineRef; pipeline_id: number
+}
+export interface JobListItem extends Job { pipeline: Pipeline }
+export interface Runner {
+  id: number; name: string; tags: string[]; run_untagged: boolean; contacted?: string; online: boolean
+  version?: string; platform?: string; executor?: string; ip?: string
+}
+export interface JobDetail extends Job {
+  queued: number; exit_code?: number; attempt: number; tags: string[]; runner?: Runner; environment?: string
+  artifacts: Artifact[]; log_expired?: boolean; pipeline: Pipeline; stage_jobs: Job[]; latest_id?: number; can_write: boolean
+}
+export interface PipelineDetail extends Pipeline { jobs: Job[]; upstream?: PipelineRef; can_write: boolean }
+export interface Trace { offset: number; size: number; next: number; content: string; complete: boolean }
+export interface CreatedRunner extends Runner { token: string; url: string }
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+// The signed-in user, loaded by the layout.
+export const session = ref<User | null>(null);
+
+async function request(method: string, path: string, body?: unknown): Promise<Response> {
+  const res = await fetch('/api/v1' + path, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search));
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      msg = (await res.json()).message;
+    } catch {
+      // Not JSON: keep the status text.
+    }
+    throw new HttpError(res.status, msg);
+  }
+  return res;
+}
+
+export const get = async <T>(path: string): Promise<T> => (await request('GET', path)).json();
+export const post = (path: string, body?: unknown) => request('POST', path, body);
+export const del = (path: string) => request('DELETE', path);
+
+// list reads one page and the total count across pages.
+export async function list<T>(path: string, params: Record<string, string | number>): Promise<{ items: T[]; total: number }> {
+  const q = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
+  const res = await request('GET', `${path}?${q}`);
+  return { items: await res.json(), total: Number(res.headers.get('X-Total')) };
+}

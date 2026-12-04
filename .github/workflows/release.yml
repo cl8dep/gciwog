@@ -17,6 +17,17 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build the web app
+        working-directory: web
+        run: pnpm install --frozen-lockfile && pnpm test && pnpm build
       - run: go test ./...
       - name: Build binaries
         run: |

@@ -35,7 +35,9 @@ The coordinator tests also run against PostgreSQL when `GCIWOG_TEST_DATABASE` ho
 
 ### UI changes
 
-The UI uses GitLab's own stylesheets, purged against the templates. After changing classes in `internal/ui/templates`, rebuild the CSS as described in [web/README.md](web/README.md) and commit the result.
+The UI is a Vue app in `web/` that reads everything from the API under `/api/v1`. Work on it with `pnpm dev` in `web/`, which proxies the API to gciwog on `:8080`, and run `pnpm test` for the log parser. See [web/README.md](web/README.md).
+
+After changing a handler's annotations in `internal/api`, regenerate the API spec with `go generate ./internal/api`.
 
 ### Code style
 

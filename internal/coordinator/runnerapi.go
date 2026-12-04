@@ -15,7 +15,7 @@ import (
 
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
-	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
 )
 
 // The runner side speaks the GitLab job API as implemented by gitlab-runner's
@@ -52,7 +52,7 @@ func (s *Server) Predefined(p *pipeline.Pipeline) map[string]string {
 		"CI_DEFAULT_BRANCH": ev.DefaultBranch,
 		"CI_COMMIT_SHA":     ev.Sha, "CI_COMMIT_SHORT_SHA": ev.Sha[:min(8, len(ev.Sha))],
 		"CI_COMMIT_REF_NAME": ev.Ref, "CI_COMMIT_REF_SLUG": slug(ev.Ref), "CI_COMMIT_BRANCH": ev.Ref,
-		"CI_COMMIT_TITLE": ev.Title, "CI_COMMIT_AUTHOR": ev.Author,
+		"CI_COMMIT_TITLE": ev.Title, "CI_COMMIT_AUTHOR": ev.CommitAuthor,
 	}
 	if len(ev.OpenMergeRequests) > 0 {
 		var open []string
@@ -187,8 +187,9 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 	}
 }
 
-func (s *Server) jobByToken(w http.ResponseWriter, r *http.Request) *pipeline.Job {
-	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+func (s *Server) jobByToken(c *gin.Context) *pipeline.Job {
+	w, r := c.Writer, c.Request
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	j := s.jobs[id]
 	if j == nil {
 		http.NotFound(w, r)
@@ -247,8 +248,10 @@ func clientIP(r *http.Request) string {
 }
 
 // runnerAPI serves the subset of the GitLab job API that gitlab-runner needs.
-func (s *Server) runnerAPI(rt chi.Router) {
-	rt.Post("/runners/verify", func(w http.ResponseWriter, r *http.Request) {
+func (s *Server) runnerAPI(rt gin.IRouter) {
+	rt.POST("/runners/verify", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		rn, _ := s.runner(w, r)
@@ -260,7 +263,9 @@ func (s *Server) runnerAPI(rt chi.Router) {
 	})
 
 	// gitlab-runner unregister: the runner removes itself.
-	rt.Delete("/runners", func(w http.ResponseWriter, r *http.Request) {
+	rt.DELETE("/runners", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
 		rn, _ := s.runner(w, r)
 		s.mu.Unlock()
@@ -275,7 +280,9 @@ func (s *Server) runnerAPI(rt chi.Router) {
 	})
 
 	// Runner managers (one per machine sharing a token) are not tracked, so there is nothing to remove.
-	rt.Delete("/runners/managers", func(w http.ResponseWriter, r *http.Request) {
+	rt.DELETE("/runners/managers", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
 		rn, _ := s.runner(w, r)
 		s.mu.Unlock()
@@ -284,7 +291,9 @@ func (s *Server) runnerAPI(rt chi.Router) {
 		}
 	})
 
-	rt.Post("/jobs/request", func(w http.ResponseWriter, r *http.Request) {
+	rt.POST("/jobs/request", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
 		rn, _ := s.runner(w, r)
 		if rn == nil {
@@ -327,10 +336,12 @@ func (s *Server) runnerAPI(rt chi.Router) {
 		json.NewEncoder(w).Encode(body)
 	})
 
-	rt.Patch("/jobs/{id}/trace", func(w http.ResponseWriter, r *http.Request) {
+	rt.PATCH("/jobs/:id/trace", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		j := s.jobByToken(w, r)
+		j := s.jobByToken(c)
 		if j == nil {
 			return
 		}
@@ -361,7 +372,9 @@ func (s *Server) runnerAPI(rt chi.Router) {
 		w.WriteHeader(http.StatusAccepted)
 	})
 
-	rt.Put("/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
+	rt.PUT("/jobs/:id", func(c *gin.Context) {
+		w := c.Writer
+		r := c.Request
 		var req struct {
 			State         string `json:"state"`
 			FailureReason string `json:"failure_reason"`
@@ -372,7 +385,7 @@ func (s *Server) runnerAPI(rt chi.Router) {
 			return
 		}
 		s.mu.Lock()
-		j := s.jobByToken(w, r)
+		j := s.jobByToken(c)
 		if j == nil {
 			s.mu.Unlock()
 			return

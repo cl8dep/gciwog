@@ -22,4 +22,7 @@ bin/
 .env
 data/
 web/node_modules/
+web/public/vendor/
+web/dist/*
+!web/dist/.gitkeep
 gciwog.yaml

@@ -1,0 +1,132 @@
+<!-- The layout mirrors GitLab's own pages (super sidebar, breadcrumbs, panels) so its stylesheets apply as is. -->
+<script setup lang="ts">
+import { computed, reactive, watch, watchEffect } from 'vue';
+import { useRoute } from 'vue-router';
+import { get, session, type User } from './api.ts';
+import Avatar from './components/Avatar.vue';
+import Icon from './components/Icon.vue';
+
+const route = useRoute();
+
+const sections = { pipelines: ['Pipelines', '/'], jobs: ['Jobs', '/jobs'], runners: ['Runners', '/admin/runners'] } as const;
+type Nav = keyof typeof sections;
+
+const crumbs = computed(() => {
+  const nav = route.meta.nav as Nav | undefined;
+  if (!nav) return [];
+  const [text, href] = sections[nav];
+  const out: { text: string; href: string }[] = [{ text, href }];
+  if (route.params.id) out.push({ text: `#${route.params.id}`, href: route.path });
+  if (route.meta.crumb) out.push({ text: route.meta.crumb as string, href: route.path });
+  return out;
+});
+
+watchEffect(() => {
+  const nav = route.meta.nav as Nav | undefined;
+  // "Pipeline #3" on a page of one, "Pipelines" on the list.
+  const title = (route.meta.title as string) ?? (nav && crumbs.value.map((c, i) => (i === 0 && crumbs.value.length > 1 ? c.text.replace(/s$/, '') : c.text)).join(' '));
+  document.title = title ? `${title} · gciwog` : 'gciwog';
+});
+
+watch(
+  () => route.meta.bare,
+  async (bare) => {
+    if (!bare && !session.value) session.value = await get<User>('/user');
+  },
+  { immediate: true },
+);
+
+// Sidebar sections fold like GitLab's and remember it across visits.
+const folded = reactive<Record<string, boolean>>({
+  build: localStorage.getItem('nav-build') === 'closed',
+  admin: localStorage.getItem('nav-admin') === 'closed',
+});
+function toggle(section: string) {
+  folded[section] = !folded[section];
+  localStorage.setItem(`nav-${section}`, folded[section] ? 'closed' : 'open');
+}
+</script>
+
+<template>
+  <RouterView v-if="route.meta.bare" />
+  <template v-else>
+    <header class="super-topbar gl-grid gl-grid-cols-[1fr_1fr] gl-items-center gl-gap-x-5 sm:gl-grid-cols-[1fr_auto_1fr]">
+      <div class="gl-flex gl-items-center gl-gap-3">
+        <RouterLink class="brand-logo gl-inline-flex gl-items-center gl-gap-3 gl-rounded-base gl-p-2 gl-font-bold gl-text-default !gl-no-underline" to="/">
+          <img class="product-logo" src="/logo.svg" alt="" width="24" height="24" /><span>gciwog</span>
+        </RouterLink>
+      </div>
+      <div v-if="session && !session.local" class="gl-col-start-3 gl-flex gl-items-center gl-justify-end gl-gap-3">
+        <span class="gl-inline-flex gl-items-center gl-gap-2" :title="session.login"><Avatar :author="{ name: session.name }" :size="24" /><span class="gl-text-sm">{{ session.name }}</span></span>
+        <form method="post" action="/auth/logout"><button type="submit" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Sign out</span></button></form>
+      </div>
+    </header>
+    <div class="layout-page page-with-super-sidebar">
+      <div class="super-sidebar-wrapper">
+        <nav id="super-sidebar" class="super-sidebar" aria-label="Primary navigation">
+          <div class="contextual-nav gl-flex gl-grow gl-flex-col gl-overflow-hidden gl-pt-2">
+            <div class="super-sidebar-context-header gl-m-0 gl-flex gl-items-center gl-gap-2 gl-px-5 gl-pb-3 gl-pt-2 gl-font-bold gl-leading-reset gl-mt-1"><span class="gl-min-w-0 gl-grow">CI/CD</span></div>
+            <div class="gl-relative gl-px-3 gl-py-2">
+              <template v-for="group in session?.admin ? ['build', 'admin'] : ['build']" :key="group">
+                <button
+                  type="button"
+                  :class="['gl-nav-item gl-nav-item-indicator-left gl-nav-item-has-start-slot gl-nav-item-has-end-slot gl-relative gl-mb-1 gl-w-full', { 'gl-mt-3': group !== 'build' }]"
+                  :aria-controls="`nav-${group}`"
+                  :aria-expanded="!folded[group]"
+                  @click="toggle(group)"
+                >
+                  <span class="gl-nav-item-slot"><Icon :name="group === 'build' ? 'rocket' : 'admin'" cls="s16 gl-fill-current" /></span>
+                  <span class="gl-nav-item-label"><span class="gl-truncate-end menu-section-button-label">{{ group === 'build' ? 'Build' : 'Admin' }}</span></span>
+                  <span class="gl-nav-item-slot"><Icon :name="folded[group] ? 'chevron-right' : 'chevron-down'" cls="s16 gl-fill-current" /></span>
+                </button>
+                <ul v-show="!folded[group]" :id="`nav-${group}`" class="gl-m-0 gl-list-none gl-p-0">
+                  <li
+                    v-for="nav in group === 'build' ? (['pipelines', 'jobs'] as const) : (['runners'] as const)"
+                    :key="nav"
+                    class="gl-relative"
+                  >
+                    <RouterLink
+                      :class="['gl-nav-item gl-nav-item-indicator-left gl-nav-item-has-start-slot super-sidebar-nav-item gl-mb-1 gl-px-2', { selected: route.meta.nav === nav }]"
+                      :to="sections[nav][1]"
+                      :aria-current="route.meta.nav === nav ? 'page' : undefined"
+                    >
+                      <!-- Like GitLab, items of a section have no icon: an empty slot lines their text up under the section's. -->
+                      <span class="gl-nav-item-slot"><span class="gl-relative gl-flex gl-h-6 gl-w-6"></span></span>
+                      <span class="gl-nav-item-label"><span class="gl-inline-block gl-grow gl-py-2 gl-leading-16 gl-break-anywhere nav-item-link-label">{{ sections[nav][0] }}</span></span>
+                    </RouterLink>
+                  </li>
+                </ul>
+              </template>
+            </div>
+          </div>
+        </nav>
+      </div>
+      <div class="panels-container gl-flex gl-gap-3">
+        <div class="content-panels gl-flex-1 gl-w-full gl-flex gl-gap-0 gl-relative gl-@container/content-panels">
+          <div class="paneled-view static-panel content-wrapper">
+            <div class="panel-header gl-@container/panel">
+              <div class="panel-header-inner">
+                <nav class="gl-breadcrumbs" aria-label="Breadcrumb">
+                  <ol class="gl-breadcrumb-list breadcrumb">
+                    <li v-for="c in crumbs" :key="c.href + c.text" class="gl-breadcrumb-item gl-breadcrumb-item-sm">
+                      <RouterLink :to="c.href"><span class="gl-align-middle">{{ c.text }}</span></RouterLink>
+                    </li>
+                  </ol>
+                </nav>
+              </div>
+            </div>
+            <div class="panel-content">
+              <div class="panel-content-inner">
+                <div class="container-fluid">
+                  <main class="content gl-@container/panel" id="content-body">
+                    <RouterView :key="route.path" />
+                  </main>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+</template>

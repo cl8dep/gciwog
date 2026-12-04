@@ -20,7 +20,7 @@ import (
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
-	"github.com/go-chi/chi/v5"
+	"github.com/gin-gonic/gin"
 )
 
 // ConfigPath is where pipelines are read from in each repo.
@@ -72,6 +72,9 @@ func New(o Options) (*Server, error) {
 		}
 		// A crash may have left a pipeline between saving and sending pending statuses.
 		p.Ready = true
+		if err := s.store.UpdatePipelineStatus(p.ID, p.Status()); err != nil { // fills in rows saved before the column existed
+			return nil, err
+		}
 		for _, j := range p.Jobs {
 			s.jobs[j.ID] = j
 			s.lastJobID = max(s.lastJobID, j.ID)
@@ -107,6 +110,9 @@ func (s *Server) save(j *pipeline.Job) {
 	if err := s.store.UpdateJob(j); err != nil {
 		log.Printf("job %d: saving state: %v", j.ID, err)
 	}
+	if err := s.store.UpdatePipelineStatus(j.Pipeline.ID, j.Pipeline.Status()); err != nil {
+		log.Printf("pipeline %d: saving status: %v", j.Pipeline.ID, err)
+	}
 }
 
 // ExpireLogs deletes the logs and artifacts of jobs that finished before cutoff.
@@ -137,9 +143,9 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 }
 
 // Routes registers the runner API and the forge webhooks.
-func (s *Server) Routes(rt chi.Router) {
-	rt.Route("/api/v4", s.runnerAPI)
-	rt.Post("/hooks/{forge}", s.webhook)
+func (s *Server) Routes(rt gin.IRouter) {
+	s.runnerAPI(rt.Group("/api/v4"))
+	rt.POST("/hooks/:forge", s.webhook)
 }
 
 // Read gives fn a consistent view of all pipelines and jobs. fn must not keep references
@@ -173,8 +179,8 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	return nil
 }
 
-func (s *Server) webhook(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("forge")
+func (s *Server) webhook(c *gin.Context) {
+	w, r, name := c.Writer, c.Request, c.Param("forge")
 	f := s.forges[name]
 	if f == nil {
 		http.NotFound(w, r)
@@ -418,18 +424,18 @@ func (s *Server) FailLostJobs() {
 	s.reportAll(out)
 }
 
-// CreateRunner registers a runner and returns its authentication token, which is stored only as a hash.
-func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (string, error) {
+// CreateRunner registers a runner and returns it with its token, which is not stored.
+func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error) {
 	token := "glrt-" + randToken() // the prefix makes gitlab-runner register use the authentication token flow
 	r := &store.Runner{Name: name, TokenHash: hashToken(token), Tags: tags, RunUntagged: runUntagged, Created: time.Now()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.store.InsertRunner(r); err != nil {
-		return "", err
+		return store.Runner{}, "", err
 	}
 	s.runners[r.TokenHash] = r
 	log.Printf("runner %d (%s) created", r.ID, r.Name)
-	return token, nil
+	return *r, token, nil
 }
 
 // DeleteRunner removes a runner; it gets 403 on its next request. Jobs it is running keep their job tokens.

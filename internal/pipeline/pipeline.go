@@ -170,6 +170,16 @@ func (p *Pipeline) Status() string {
 	return status(p.Current())
 }
 
+// JobByID returns the job with that ID, retried attempts included, or nil.
+func (p *Pipeline) JobByID(id int64) *Job {
+	for _, j := range p.Jobs {
+		if j.ID == id {
+			return j
+		}
+	}
+	return nil
+}
+
 // Job returns the current attempt of the job called name, or nil.
 func (p *Pipeline) Job(name string) *Job {
 	for _, j := range p.Jobs {
