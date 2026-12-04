@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs the fast checks from CONTRIBUTING.md on what is staged. Enable with:
+#   git config core.hooksPath .githooks
+set -e
+
+go_files=$(git diff --cached --name-only --diff-filter=ACM -- '*.go')
+if [ -n "$go_files" ]; then
+  unformatted=$(gofmt -l $go_files)
+  if [ -n "$unformatted" ]; then
+    echo "gofmt: run gofmt -w on:" >&2
+    echo "$unformatted" >&2
+    exit 1
+  fi
+  go vet ./...
+fi
+
+if git diff --cached --name-only -- web/src | grep -q .; then
+  (cd web && pnpm exec vue-tsc && pnpm test >/dev/null)
+fi

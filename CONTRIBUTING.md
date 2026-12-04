@@ -31,6 +31,12 @@ go vet ./...
 go test ./...
 ```
 
+A pre-commit hook runs `gofmt` and `go vet` on staged Go code, and the type check and tests of the web app when `web/src` changes. Turn it on once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
 The coordinator tests also run against PostgreSQL when `GCIWOG_TEST_DATABASE` holds a connection URL.
 
 ### UI changes

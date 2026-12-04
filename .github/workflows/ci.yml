@@ -1,6 +1,6 @@
 # On every pull request and push to main: test the web app and the server. The server embeds the
 # built app, so the app is built first.
-name: ci
+name: CI
 on:
   pull_request:
   push:
@@ -13,7 +13,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      # actions/checkout cannot fetch a repository with SHA-256 object IDs.
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF"
+          git checkout -q --detach FETCH_HEAD
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
