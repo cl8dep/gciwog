@@ -25,6 +25,9 @@ func TestServesTheAppForEveryPage(t *testing.T) {
 		if w.Code != want || (want == 200 && !strings.Contains(w.Body.String(), `<div id="app">`)) {
 			t.Errorf("GET %s: %d %.80s", path, w.Code, w.Body.String())
 		}
+		if want == 200 && (w.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" || w.Header().Get("X-Frame-Options") != "DENY") {
+			t.Errorf("GET %s can be framed by another site: %v", path, w.Header())
+		}
 	}
 	w := httptest.NewRecorder()
 	e.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/jobs/7", nil))
