@@ -45,6 +45,10 @@ The UI uses GitLab's own stylesheets, purged against the templates. After changi
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `type: action`, one line in English, in the imperative, for example `feat: add retry for lost jobs`. Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`, `chore`. Mark a breaking change with `!`, as in `feat!: rename the database setting`.
 - Pull request titles use the same format.
 
+### Documentation
+
+Diagrams in the wiki and in `docs/` are written in [Mermaid](https://mermaid.js.org), never as ASCII art or images, so they stay editable and render on GitHub.
+
 ## Labels
 
 Maintainers label every pull request. The labels decide the section of the release notes the change lands in; see [`.github/release.yml`](.github/release.yml).

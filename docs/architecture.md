@@ -1,9 +1,12 @@
 # Architecture
 
-```
-forge ──webhook──▶ coordinator ◀──poll / trace / update── gitlab-runner ──▶ docker
-  ▲                    │
-  └──commit statuses───┘──▶ web UI
+```mermaid
+flowchart LR
+    forge -- webhook --> coordinator
+    coordinator -- commit statuses --> forge
+    runner[gitlab-runner] -- poll / trace / update --> coordinator
+    runner --> docker
+    coordinator --> ui[web UI]
 ```
 
 ## Flow of a push
