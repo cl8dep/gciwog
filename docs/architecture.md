@@ -40,18 +40,35 @@ This API is internal to GitLab and can change between runner versions, so pin th
 
 ## Adding a forge
 
-Implement `forge.Forge` in a new package under `internal/forge/`:
+Implement `forge.Forge` in a new package under `internal/forge/`. `internal/forge/github` is the reference implementation.
 
 ```go
 type Forge interface {
-	ParseWebhook(r *http.Request) (*Event, error) // verify, decode, nil to ignore
-	ReadFile(ev Event, path string) ([]byte, error) // ErrNotFound if missing
-	CloneURL(ev Event) (string, error)              // credentials included
-	SetStatus(ev Event, st Status) error
+	ParseWebhook(r *http.Request) (*Event, error)         // verify and decode a delivery; nil to ignore it
+	ReadFile(ev Event, path string) ([]byte, error)       // a file at ev.Sha, or ErrNotFound
+	ChangedFiles(ev Event, base string) ([]string, error) // files changed since base, for rules:changes
+	Resolve(ev Event) (Event, error)                      // fill in Sha and DefaultBranch, for trigger:project
+	OpenMergeRequests(ev Event) ([]int, error)            // open requests from ev.Ref, for CI_OPEN_MERGE_REQUESTS
+	ListFiles(ev Event) ([]string, error)                 // every file at ev.Sha, for rules:exists
+	CloneURL(ev Event) (string, error)                    // credentials included
+	SetStatus(ev Event, st Status) error                  // report a job or pipeline on the commit
 }
 ```
 
-Register it in `cmd/gciwog/main.go` under a name; its webhook URL becomes `/hooks/<name>`. Commit statuses exist on GitHub, GitLab, Gitea/Forgejo and Bitbucket, which is why the interface uses them instead of vendor features such as GitHub Checks. Put whatever the forge needs to authenticate per event in `Event.Scope`.
+`ParseWebhook` turns pushes, tags and pull requests into an `Event`. It verifies the delivery itself, usually with an HMAC signature, and fills in `Author` with who triggered it. A pull request also fills in `MergeRequest`, which sets the `CI_MERGE_REQUEST_*` variables. Put whatever the forge needs to authenticate later calls for the event, such as GitHub's installation ID, in `Event.Scope`.
+
+Commit statuses exist on GitHub, GitLab, Gitea, Forgejo and Bitbucket. That is why the interface uses them instead of vendor features such as GitHub Checks.
+
+A forge can also implement two optional interfaces:
+
+- **`forge.Releaser`** publishes the `release` keyword. A forge without it never creates a release.
+- **`forge.Login`** signs people in with OAuth and returns their access to each repository: `Read` to see pipelines and `Write` to run, retry and cancel jobs. Without it, gciwog runs in local mode.
+
+Then:
+
+1. Register the forge in `cmd/gciwog/main.go` under a name, configured from environment variables. Its webhook URL becomes `/hooks/<name>`.
+2. Map that name to an icon in `forgeIcon` in `web/src/format.ts`.
+3. Test it the way `internal/forge/github` does, with sample webhook payloads and a fake API server.
 
 ## Known limits
 
