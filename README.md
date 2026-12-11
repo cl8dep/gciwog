@@ -1,6 +1,6 @@
 # gciwog
 
-**GitLab CI without GitLab.** gciwog runs your `.gitlab-ci.yml` pipelines for repositories hosted elsewhere, on the official, unmodified [`gitlab-runner`](https://gitlab.com/gitlab-org/gitlab-runner), with a web UI that looks and works like GitLab's CI pages. GitHub is the first supported forge.
+**GitLab CI without GitLab.** gciwog runs your `.gitlab-ci.yml` pipelines for repositories hosted elsewhere, on the official, unmodified [`gitlab-runner`](https://gitlab.com/gitlab-org/gitlab-runner), with a web UI that looks and works like GitLab's CI pages. GitHub and Forgejo are supported today; more forges are planned.
 
 > gciwog is not affiliated with or endorsed by GitLab Inc. "GitLab" is a trademark of GitLab Inc.; it is used here only to say which configuration format and runner gciwog works with.
 
@@ -23,6 +23,17 @@ A single Go binary that:
 - serves a web UI with pipelines, the pipeline graph, jobs, steps, logs and artifacts, with GitLab's own look;
 - keeps everything in SQLite or PostgreSQL.
 
+## Forge support
+
+| Forge | Status |
+|-------|--------|
+| <img src="https://github.githubassets.com/favicons/favicon.svg" width="16" alt=""> **GitHub** | ✅ Supported |
+| <img src="https://forgejo.org/favicon.ico" width="16" alt=""> **Forgejo** / Gitea | ✅ Supported |
+| <img src="https://about.gitlab.com/favicon.ico" width="16" alt=""> **GitLab** (self-hosted) | 🗓 Planned |
+| <img src="https://bitbucket.org/favicon.ico" width="16" alt=""> **Bitbucket** | 🗓 Planned |
+
+> The logos and names GitHub, Forgejo, Gitea, GitLab, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
+
 ## What it solves
 
 - **Keep your pipelines when your code is not on GitLab.** A `.gitlab-ci.yml` written for GitLab runs unchanged, GitLab's bundled CI templates included (SAST, Secret Detection, ...).
@@ -38,7 +49,7 @@ A single Go binary that:
 - **Tags and releases:** tag pipelines with `CI_COMMIT_TAG`, and `release` publishes a GitHub Release.
 - **Pull requests:** merge request pipelines with GitLab's `CI_MERGE_REQUEST_*` variables and `CI_OPEN_MERGE_REQUESTS`, so the usual `workflow:rules` work.
 - **Control:** play manual jobs, retry jobs, cancel jobs or pipelines, and auto-cancel of redundant pipelines.
-- **Access:** sign in with GitHub; people see the pipelines of the repositories they can read and act on those they can write to.
+- **Access:** sign in with the forge; people see the pipelines of the repositories they can read and act on those they can write to.
 - **Runners:** any number of `gitlab-runner` instances, each with its own token and tags, managed from the UI.
 - **Statuses:** a commit status per job on GitHub, linking to the job in the UI.
 
