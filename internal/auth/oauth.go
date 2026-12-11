@@ -2,9 +2,11 @@ package auth
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"log"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -13,32 +15,55 @@ import (
 
 // Routes serves the sign in flow. The sign in page itself belongs to the UI.
 func (a *Auth) Routes(rt gin.IRouter) {
-	if a.login == nil {
+	if !a.Enabled() {
 		return
 	}
+
+	// providers returns the sorted list of configured login provider names.
+	rt.GET("/auth/providers", func(c *gin.Context) {
+		names := make([]string, 0, len(a.logins))
+		for name := range a.logins {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		c.Header("Cache-Control", "no-cache")
+		c.Data(http.StatusOK, "application/json", mustJSON(names))
+	})
+
 	rt.GET("/auth/start", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request
+		provider := r.URL.Query().Get("provider")
+		login, ok := a.logins[provider]
+		if !ok {
+			http.Error(w, "unknown provider", http.StatusBadRequest)
+			return
+		}
 		state := random()
-		http.SetCookie(w, a.cookie(stateCookie, state+"|"+safeNext(r.URL.Query().Get("next")), 10*time.Minute))
-		http.Redirect(w, r, a.login.AuthURL(state, a.publicURL+"/auth/callback"), http.StatusSeeOther)
+		// cookie stores state|next|provider so the callback knows which login to use.
+		http.SetCookie(w, a.cookie(stateCookie, state+"|"+safeNext(r.URL.Query().Get("next"))+"|"+provider, 10*time.Minute))
+		http.Redirect(w, r, login.AuthURL(state, a.publicURL+"/auth/callback"), http.StatusSeeOther)
 	})
 
 	rt.GET("/auth/callback", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request
-		var state, next string
+		var state, next, provider string
 		ck, err := r.Cookie(stateCookie)
 		if err == nil {
-			state, next, _ = strings.Cut(ck.Value, "|")
+			parts := strings.SplitN(ck.Value, "|", 3)
+			if len(parts) == 3 {
+				state, next, provider = parts[0], parts[1], parts[2]
+			}
 		}
 		got := r.URL.Query().Get("state")
-		if err != nil || got == "" || subtle.ConstantTimeCompare([]byte(state), []byte(got)) != 1 {
+		login := a.logins[provider]
+		if err != nil || got == "" || login == nil || subtle.ConstantTimeCompare([]byte(state), []byte(got)) != 1 {
 			http.Error(w, "the sign in expired or did not start here; try again", http.StatusBadRequest)
 			return
 		}
 		http.SetCookie(w, a.cookie(stateCookie, "", -1))
-		u, err := a.login.Login(r.URL.Query().Get("code"), a.publicURL+"/auth/callback")
+		u, err := login.Login(r.URL.Query().Get("code"), a.publicURL+"/auth/callback")
 		if err != nil {
 			log.Printf("sign in: %v", err)
 			http.Error(w, "sign in failed", http.StatusBadGateway)
@@ -46,8 +71,8 @@ func (a *Auth) Routes(rt gin.IRouter) {
 		}
 		// Any forge account can authorize the App; only those with something to see get a session.
 		if len(u.Repos) == 0 && !slices.Contains(a.admins, u.Login) {
-			log.Printf("sign in: %s has no repository where the app is installed, refused", u.Login)
-			http.Error(w, u.Login+" has no access to a repository where gciwog is installed. Ask the repository's owner for access.", http.StatusForbidden)
+			log.Printf("sign in: %s has no repositories on %s, refused", u.Login, provider)
+			http.Error(w, u.Login+" has no access to a repository with gciwog installed. Ask the repository's owner for access.", http.StatusForbidden)
 			return
 		}
 		token := random()
@@ -55,7 +80,7 @@ func (a *Auth) Routes(rt gin.IRouter) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		log.Printf("sign in: %s, %d repositories", u.Login, len(u.Repos))
+		log.Printf("sign in: %s via %s, %d repositories", u.Login, provider, len(u.Repos))
 		http.SetCookie(w, a.cookie(sessionCookie, token, sessionTTL))
 		http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 	})
@@ -92,4 +117,9 @@ func safeNext(next string) string {
 		return "/"
 	}
 	return next
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }

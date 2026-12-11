@@ -28,7 +28,7 @@ func (a *Auth) API(c *gin.Context) {
 }
 
 func (a *Auth) origin(r *http.Request) string {
-	if a.login != nil {
+	if a.Enabled() {
 		if u, err := url.Parse(a.publicURL); err == nil {
 			return u.Scheme + "://" + u.Host
 		}
@@ -42,7 +42,7 @@ func (a *Auth) origin(r *http.Request) string {
 
 // user finds who makes r, or returns nil with the status and message to answer with.
 func (a *Auth) user(r *http.Request) (*User, int, string) {
-	if a.login == nil {
+	if !a.Enabled() {
 		// Anyone reaching the server through a proxy or tunnel is not on this machine.
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
 		ip := net.ParseIP(host)
