@@ -186,7 +186,7 @@ func TestLogin(t *testing.T) {
 	f := newTestForge(t, ts.URL)
 	f.EnableLogin("cid", "cs")
 
-	if u := f.AuthURL("st", "http://ci/auth/callback"); u != ts.URL+"/login/oauth/authorize?client_id=cid&redirect_uri=http%3A%2F%2Fci%2Fauth%2Fcallback&state=st" {
+	if u := f.AuthURL("st", "http://ci/auth/callback"); u != ts.URL+"/login/oauth/authorize?client_id=cid&redirect_uri=http%3A%2F%2Fci%2Fauth%2Fcallback&response_type=code&state=st" {
 		t.Fatalf("auth url: %s", u)
 	}
 	u, err := f.Login("the-code", "http://ci/auth/callback")
