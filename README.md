@@ -1,6 +1,6 @@
 # gciwog
 
-**GitLab CI without GitLab.** gciwog runs your `.gitlab-ci.yml` pipelines for repositories hosted elsewhere, on the official, unmodified [`gitlab-runner`](https://gitlab.com/gitlab-org/gitlab-runner), with a web UI that looks and works like GitLab's CI pages. GitHub and Forgejo are supported today; more forges are planned.
+**GitLab CI without GitLab.** gciwog runs your `.gitlab-ci.yml` pipelines for repositories hosted elsewhere, on the official, unmodified [`gitlab-runner`](https://gitlab.com/gitlab-org/gitlab-runner), with a web UI that looks and works like GitLab's CI pages. GitHub, Forgejo, and Gitea are supported today; more forges are planned.
 
 > gciwog is not affiliated with or endorsed by GitLab Inc. "GitLab" is a trademark of GitLab Inc.; it is used here only to say which configuration format and runner gciwog works with.
 
@@ -28,10 +28,21 @@ A single Go binary that:
 | Forge | Status |
 |-------|--------|
 | <img src="https://github.githubassets.com/favicons/favicon.svg" width="16" alt=""> **GitHub** | ✅ Supported |
-| <img src="https://forgejo.org/favicon.ico" width="16" alt=""> **Forgejo** / Gitea | ✅ Supported |
+| <img src="https://forgejo.org/favicon.ico" width="16" alt=""> **Forgejo** | ✅ Supported |
+| <img src="https://about.gitea.com/favicon.ico" width="16" alt=""> **Gitea** | ✅ Supported |
 | <img src="https://bitbucket.org/favicon.ico" width="16" alt=""> **Bitbucket** | 🗓 Planned |
 
 > The logos and names GitHub, Forgejo, Gitea, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
+
+### Gitea note
+
+Gitea v28+ blocks webhook deliveries to private IPs by default. If gciwg runs on the same machine or a private network, start Gitea with:
+
+```
+GITEA__security__ALLOWED_HOST_LIST=<gciwg-host-ip>
+```
+
+Or set `GITEA__webhook__EGRESS_MODE=lax` to allow all hosts (development only).
 
 ## What it solves
 
