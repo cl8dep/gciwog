@@ -29,10 +29,9 @@ A single Go binary that:
 |-------|--------|
 | <img src="https://github.githubassets.com/favicons/favicon.svg" width="16" alt=""> **GitHub** | ✅ Supported |
 | <img src="https://forgejo.org/favicon.ico" width="16" alt=""> **Forgejo** / Gitea | ✅ Supported |
-| <img src="https://about.gitlab.com/favicon.ico" width="16" alt=""> **GitLab** (self-hosted) | 🗓 Planned |
 | <img src="https://bitbucket.org/favicon.ico" width="16" alt=""> **Bitbucket** | 🗓 Planned |
 
-> The logos and names GitHub, Forgejo, Gitea, GitLab, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
+> The logos and names GitHub, Forgejo, Gitea, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
 
 ## What it solves
 
