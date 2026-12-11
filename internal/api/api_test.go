@@ -55,7 +55,11 @@ func newEnv(t *testing.T, login forge.Login) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := auth.New(login, st, nil, "http://ci")
+	var logins map[string]forge.Login
+	if login != nil {
+		logins = map[string]forge.Login{"test": login}
+	}
+	a := auth.New(logins, st, nil, "http://ci")
 	rt := gin.New()
 	a.Routes(rt)
 	api.Routes(rt, st, srv, a)
@@ -274,7 +278,7 @@ func TestAccess(t *testing.T) {
 	}
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp := e.do(c, "GET", "/auth/start", "", nil)
+	resp := e.do(c, "GET", "/auth/start?provider=test", "", nil)
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if resp := e.do(c, "GET", "/auth/callback?code=reader&state="+to.Query().Get("state"), "", nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("sign in: %d", resp.StatusCode)

@@ -209,7 +209,7 @@ func newServer(t *testing.T, dbPath string, f *fakeForge) (*coordinator.Server, 
 }
 
 // newServerWithLogin is newServer with people signing in through login; nil means local mode.
-func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.Login, admins []string) (*coordinator.Server, *httptest.Server) {
+func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.Login, admins []string) (*coordinator.Server, *httptest.Server) { //nolint:unparam
 	t.Helper()
 	artifacts := filepath.Join(filepath.Dir(dbPath), "artifacts")
 	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
@@ -227,7 +227,11 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	}
 	mux := gin.New()
 	srv.Routes(mux)
-	a := auth.New(login, st, admins, "http://ci")
+	var logins map[string]forge.Login
+	if login != nil {
+		logins = map[string]forge.Login{"test": login}
+	}
+	a := auth.New(logins, st, admins, "http://ci")
 	a.Routes(mux)
 	api.Routes(mux, st, srv, a)
 	ts := httptest.NewServer(mux)
@@ -716,7 +720,7 @@ func signIn(t *testing.T, base, code string) *http.Client {
 	if resp, _ := send(t, c, "GET", base+"/api/v1/pipelines/1"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("not signed in: %d", resp.StatusCode)
 	}
-	resp, _ := send(t, c, "GET", base+"/auth/start?next=/pipelines/1")
+	resp, _ := send(t, c, "GET", base+"/auth/start?provider=test&next=/pipelines/1")
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if to.Host != "forge.example" || to.Query().Get("redirect") != "http://ci/auth/callback" {
 		t.Fatalf("start: %s", to)
@@ -758,7 +762,7 @@ func TestSignInAndRepositoryAccess(t *testing.T) {
 
 	// An account with no repository where the App is installed gets no session at all.
 	zoe := browser(t)
-	resp, _ := send(t, zoe, "GET", ts.URL+"/auth/start")
+	resp, _ := send(t, zoe, "GET", ts.URL+"/auth/start?provider=test")
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if resp, body := send(t, zoe, "GET", ts.URL+"/auth/callback?code=zoe&state="+to.Query().Get("state")); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "no access") {
 		t.Fatalf("zoe signs in: %d %s", resp.StatusCode, body)

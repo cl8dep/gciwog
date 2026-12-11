@@ -55,7 +55,7 @@ func main() {
 	}
 
 	forges := map[string]forge.Forge{}
-	var login forge.Login
+	logins := map[string]forge.Login{}
 	if os.Getenv("GITHUB_APP_ID") != "" {
 		gh, err := github.New(os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"), os.Getenv("GITHUB_WEBHOOK_SECRET"))
 		if err != nil {
@@ -68,7 +68,7 @@ func main() {
 				log.Fatal("GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET go together")
 			}
 			gh.EnableLogin(id, secret)
-			login = gh
+			logins["github"] = gh
 			log.Printf("github: sign in with callback URL %s/auth/callback", publicURL)
 		}
 	}
@@ -85,10 +85,8 @@ func main() {
 				log.Fatal("FORGEJO_CLIENT_ID and FORGEJO_CLIENT_SECRET go together")
 			}
 			fj.EnableLogin(id, secret)
-			if login == nil {
-				login = fj
-				log.Printf("forgejo: sign in with callback URL %s/auth/callback", publicURL)
-			}
+			logins["forgejo"] = fj
+			log.Printf("forgejo: sign in with callback URL %s/auth/callback", publicURL)
 		}
 	}
 
@@ -97,7 +95,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
-	a := auth.New(login, st, cfg.Admins, publicURL)
+	a := auth.New(logins, st, cfg.Admins, publicURL)
 	switch {
 	case !a.Enabled():
 		log.Printf("sign in is not set up: the UI only answers requests from this machine")

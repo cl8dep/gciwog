@@ -17,16 +17,16 @@ const (
 )
 
 type Auth struct {
-	login     forge.Login // nil: local mode
+	logins    map[string]forge.Login // nil/empty: local mode
 	sessions  Sessions
 	admins    []string
 	publicURL string
 }
 
-// New signs people in through login; admins are forge logins. A nil login means local mode.
-func New(login forge.Login, sessions Sessions, admins []string, publicURL string) *Auth {
-	return &Auth{login: login, sessions: sessions, admins: admins, publicURL: strings.TrimSuffix(publicURL, "/")}
+// New signs people in through the given logins (name → provider); a nil or empty map means local mode.
+func New(logins map[string]forge.Login, sessions Sessions, admins []string, publicURL string) *Auth {
+	return &Auth{logins: logins, sessions: sessions, admins: admins, publicURL: strings.TrimSuffix(publicURL, "/")}
 }
 
 // Enabled tells whether people sign in, as opposed to local mode.
-func (a *Auth) Enabled() bool { return a.login != nil }
+func (a *Auth) Enabled() bool { return len(a.logins) > 0 }
