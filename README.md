@@ -33,6 +33,16 @@ A single Go binary that:
 
 > The logos and names GitHub, Forgejo, Gitea, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
 
+### Gitea note
+
+Gitea v28+ blocks webhook deliveries to private IPs by default. If gciwg runs on the same machine or a private network, start Gitea with:
+
+```
+GITEA__security__ALLOWED_HOST_LIST=<gciwg-host-ip>
+```
+
+Or set `GITEA__webhook__EGRESS_MODE=lax` to allow all hosts (development only).
+
 ## What it solves
 
 - **Keep your pipelines when your code is not on GitLab.** A `.gitlab-ci.yml` written for GitLab runs unchanged, GitLab's bundled CI templates included (SAST, Secret Detection, ...).
