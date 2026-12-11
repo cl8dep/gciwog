@@ -387,7 +387,7 @@ func (f *Forge) EnableLogin(clientID, clientSecret string) {
 
 func (f *Forge) AuthURL(state, redirect string) string {
 	return f.base + "/login/oauth/authorize?" + url.Values{
-		"client_id": {f.clientID}, "redirect_uri": {redirect}, "state": {state},
+		"client_id": {f.clientID}, "redirect_uri": {redirect}, "state": {state}, "response_type": {"code"},
 	}.Encode()
 }
 
