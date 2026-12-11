@@ -45,7 +45,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (res.status === 401) location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search));
+  if (res.status === 401 && location.pathname !== '/login') location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search));
   if (!res.ok) {
     let msg = res.statusText;
     try {
