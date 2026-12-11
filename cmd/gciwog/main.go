@@ -18,6 +18,7 @@ import (
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
+	"gciwog/internal/forge/forgejo"
 	"gciwog/internal/forge/github"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -69,6 +70,25 @@ func main() {
 			gh.EnableLogin(id, secret)
 			login = gh
 			log.Printf("github: sign in with callback URL %s/auth/callback", publicURL)
+		}
+	}
+
+	if os.Getenv("FORGEJO_URL") != "" {
+		fj, err := forgejo.New(os.Getenv("FORGEJO_URL"), os.Getenv("FORGEJO_WEBHOOK_SECRET"), os.Getenv("FORGEJO_TOKEN"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		forges["forgejo"] = fj
+		log.Printf("forgejo: webhook at %s/hooks/forgejo", publicURL)
+		if id, secret := os.Getenv("FORGEJO_CLIENT_ID"), os.Getenv("FORGEJO_CLIENT_SECRET"); id != "" || secret != "" {
+			if id == "" || secret == "" {
+				log.Fatal("FORGEJO_CLIENT_ID and FORGEJO_CLIENT_SECRET go together")
+			}
+			fj.EnableLogin(id, secret)
+			if login == nil {
+				login = fj
+				log.Printf("forgejo: sign in with callback URL %s/auth/callback", publicURL)
+			}
 		}
 	}
 

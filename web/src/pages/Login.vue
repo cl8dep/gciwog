@@ -17,8 +17,8 @@ fetch('/api/v1/user').then((res) => {
       <div class="gl-mb-6 gl-flex gl-items-center gl-gap-3 gl-text-size-h2 gl-font-bold"><img src="/logo.svg" alt="" width="24" height="24" /><span>gciwog</span></div>
       <div class="gl-card gl-w-full gl-max-w-31 gl-p-6">
         <h1 class="gl-heading-2 gl-mb-3 gl-text-center">Sign in</h1>
-        <p class="gl-mb-5 gl-text-center gl-text-subtle">You see the pipelines of the repositories you can read on GitHub.</p>
-        <a :href="`/auth/start?next=${encodeURIComponent(next)}`" class="btn gl-button btn-confirm btn-md gl-w-full"><span class="gl-button-text">Sign in with GitHub</span></a>
+        <p class="gl-mb-5 gl-text-center gl-text-subtle">You see the pipelines of the repositories you can read.</p>
+        <a :href="`/auth/start?next=${encodeURIComponent(next)}`" class="btn gl-button btn-confirm btn-md gl-w-full"><span class="gl-button-text">Sign in</span></a>
       </div>
     </main>
   </div>
