@@ -41,18 +41,20 @@ type Server struct {
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;
 	// bounded by log retention; page from the store when memory pressure demands it.
-	mu        sync.Mutex
-	pipelines []*pipeline.Pipeline
-	jobs      map[int64]*pipeline.Job
-	lastJobID int64
-	runners   map[string]*store.Runner // by token hash
+	mu             sync.Mutex
+	pipelines      []*pipeline.Pipeline
+	pipelinesMap   map[int64]*pipeline.Pipeline
+	jobs           map[int64]*pipeline.Job
+	lastPipelineID int64
+	lastJobID      int64
+	runners        map[string]*store.Runner // by token hash
 }
 
 // New creates a coordinator and loads the pipelines saved in the store.
 func New(o Options) (*Server, error) {
 	s := &Server{
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
-		store: o.Store, jobs: map[int64]*pipeline.Job{}, runners: map[string]*store.Runner{},
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, runners: map[string]*store.Runner{},
 	}
 	rs, err := o.Store.Runners()
 	if err != nil {
@@ -80,6 +82,8 @@ func New(o Options) (*Server, error) {
 			s.lastJobID = max(s.lastJobID, j.ID)
 			j.Seen = time.Now() // give a running job's runner time to report again before it counts as lost
 		}
+		s.pipelinesMap[p.ID] = p
+		s.lastPipelineID = max(s.lastPipelineID, p.ID)
 	}
 	s.pipelines = ps
 	for _, p := range ps {
@@ -160,7 +164,8 @@ func (s *Server) Read(fn func(pipelines []*pipeline.Pipeline, jobs map[int64]*pi
 func (s *Server) Add(p *pipeline.Pipeline) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p.ID = int64(len(s.pipelines) + 1)
+	s.lastPipelineID++
+	p.ID = s.lastPipelineID
 	nextID := s.lastJobID
 	for _, j := range p.Jobs {
 		nextID++
@@ -174,6 +179,7 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 		s.jobs[j.ID] = j
 	}
 	s.pipelines = append(s.pipelines, p)
+	s.pipelinesMap[p.ID] = p
 	s.advance(p) // first-stage manual jobs, and jobs with nothing upstream that do not run
 	log.Printf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error)
 	return nil

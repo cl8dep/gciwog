@@ -249,10 +249,7 @@ func (s *Server) Cancel(id int64) error {
 // Manual jobs stay as they are, as in GitLab.
 func (s *Server) CancelPipeline(id int64) error {
 	s.mu.Lock()
-	var p *pipeline.Pipeline
-	if id >= 1 && int(id) <= len(s.pipelines) {
-		p = s.pipelines[id-1]
-	}
+	p := s.pipelinesMap[id]
 	if p == nil || !pipeline.Active(p.Status()) {
 		s.mu.Unlock()
 		return fmt.Errorf("pipeline %d is not running", id)
