@@ -20,6 +20,7 @@ import (
 	"gciwog/internal/forge"
 	"gciwog/internal/forge/forgejo"
 	"gciwog/internal/forge/github"
+	"gciwog/internal/forge/gogs"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
 	"gciwog/internal/ui"
@@ -87,6 +88,23 @@ func main() {
 			fj.EnableLogin(id, secret)
 			logins["forgejo"] = fj
 			log.Printf("forgejo: sign in with callback URL %s/auth/callback", publicURL)
+		}
+	}
+
+	if os.Getenv("GOGS_URL") != "" {
+		gg, err := gogs.New(os.Getenv("GOGS_URL"), os.Getenv("GOGS_WEBHOOK_SECRET"), os.Getenv("GOGS_TOKEN"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		forges["gogs"] = gg
+		log.Printf("gogs: webhook at %s/hooks/gogs", publicURL)
+		if id, secret := os.Getenv("GOGS_CLIENT_ID"), os.Getenv("GOGS_CLIENT_SECRET"); id != "" || secret != "" {
+			if id == "" || secret == "" {
+				log.Fatal("GOGS_CLIENT_ID and GOGS_CLIENT_SECRET go together")
+			}
+			gg.EnableLogin(id, secret)
+			logins["gogs"] = gg
+			log.Printf("gogs: sign in with callback URL %s/auth/callback", publicURL)
 		}
 	}
 
