@@ -1,4 +1,4 @@
-// Package forgejo implements forge.Forge for Forgejo (and compatible Gitea) instances.
+// Package forgejo implements forge.Forge for Forgejo (and compatible Gitea/Gogs) instances.
 package forgejo
 
 import (
@@ -20,21 +20,36 @@ import (
 	"gciwog/internal/forge"
 )
 
-// Forge talks to a Forgejo (or Gitea) instance as a bot account.
+// Forge talks to a Forgejo, Gitea, or Gogs instance as a bot account.
 type Forge struct {
-	base   string // https://codeberg.org, no trailing slash
-	secret []byte // webhook HMAC secret
-	token  string // bot account personal access token
-	http   *http.Client
+	name      string // "forgejo" or "gogs", used in log messages
+	sigHeader string // webhook HMAC signature header
+	evtHeader string // webhook event-type header
+	base      string // https://codeberg.org, no trailing slash
+	secret    []byte // webhook HMAC secret
+	token     string // bot account personal access token
+	http      *http.Client
 
 	clientID, clientSecret string // OAuth2 app for sign-in
 }
 
 func New(baseURL, webhookSecret, botToken string) (*Forge, error) {
+	return newWith("forgejo", "X-Gitea-Signature", "X-Gitea-Event", baseURL, webhookSecret, botToken)
+}
+
+// NewGogs creates a Forge configured for Gogs, which uses X-Gogs-* webhook headers
+// but otherwise shares the same /api/v1/ REST API as Forgejo.
+func NewGogs(baseURL, webhookSecret, botToken string) (*Forge, error) {
+	return newWith("gogs", "X-Gogs-Signature", "X-Gogs-Event", baseURL, webhookSecret, botToken)
+}
+
+func newWith(name, sigHeader, evtHeader, baseURL, webhookSecret, botToken string) (*Forge, error) {
+	prefix := strings.ToUpper(name)
 	if baseURL == "" || webhookSecret == "" || botToken == "" {
-		return nil, errors.New("FORGEJO_URL, FORGEJO_WEBHOOK_SECRET and FORGEJO_TOKEN are required")
+		return nil, fmt.Errorf("%s_URL, %s_WEBHOOK_SECRET and %s_TOKEN are required", prefix, prefix, prefix)
 	}
 	return &Forge{
+		name: name, sigHeader: sigHeader, evtHeader: evtHeader,
 		base:   strings.TrimSuffix(baseURL, "/"),
 		secret: []byte(webhookSecret),
 		token:  botToken,
@@ -72,7 +87,7 @@ func (f *Forge) call(auth, method, path string, body, out any) error {
 		return forge.ErrNotFound
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("forgejo %s %s: %s: %s", method, path, resp.Status, data)
+		return fmt.Errorf("%s %s %s: %s: %s", f.name, method, path, resp.Status, data)
 	}
 	if out == nil {
 		return nil
@@ -110,10 +125,10 @@ func (f *Forge) ParseWebhook(r *http.Request) (*forge.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !validSignature(f.secret, body, r.Header.Get("X-Gitea-Signature")) {
+	if !validSignature(f.secret, body, r.Header.Get(f.sigHeader)) {
 		return nil, errors.New("invalid signature")
 	}
-	switch r.Header.Get("X-Gitea-Event") {
+	switch r.Header.Get(f.evtHeader) {
 	case "push":
 	case "pull_request":
 		return f.pullRequest(body)
@@ -160,7 +175,7 @@ func (f *Forge) ParseWebhook(r *http.Request) (*forge.Event, error) {
 		if p.HeadCommit.ID != "" && p.HeadCommit.ID != p.After {
 			ev.Sha = p.HeadCommit.ID
 			if msg, err := f.tagMessage(*ev, p.After); err != nil {
-				log.Printf("forgejo: %s tag %s: %v", ev.Repo, tag, err)
+				log.Printf("%s: %s tag %s: %v", f.name, ev.Repo, tag, err)
 			} else {
 				ev.TagMessage = msg
 			}
@@ -213,7 +228,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		return nil, nil
 	}
 	if pr.Head.Repo == nil || pr.Head.Repo.FullName != pr.Base.Repo.FullName {
-		log.Printf("forgejo: %s#%d comes from a fork, not running it", pr.Base.Repo.FullName, p.Number)
+		log.Printf("%s: %s#%d comes from a fork, not running it", f.name, pr.Base.Repo.FullName, p.Number)
 		return nil, nil
 	}
 	mr := &forge.MergeRequest{
@@ -231,7 +246,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url
 	} else {
 		ev.Title = pr.Title
-		log.Printf("forgejo: %s#%d: %v", ev.Repo, p.Number, err)
+		log.Printf("%s: %s#%d: %v", f.name, ev.Repo, p.Number, err)
 	}
 	return ev, nil
 }
@@ -286,7 +301,7 @@ func (f *Forge) ChangedFiles(ev forge.Event, base string) ([]string, error) {
 		return nil, err
 	}
 	if out.Diffs.IsIncomplete {
-		return nil, errors.New("too many changed files for Forgejo to compare at once")
+		return nil, fmt.Errorf("too many changed files for %s to compare at once", f.name)
 	}
 	var files []string
 	for _, file := range out.Diffs.Files {
@@ -329,7 +344,7 @@ func (f *Forge) ListFiles(ev forge.Event) ([]string, error) {
 		return nil, err
 	}
 	if out.Truncated {
-		return nil, errors.New("the repo has too many files for Forgejo to list at once")
+		return nil, fmt.Errorf("the repo has too many files for %s to list at once", f.name)
 	}
 	var files []string
 	for _, e := range out.Tree {
