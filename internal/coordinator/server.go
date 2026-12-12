@@ -40,7 +40,7 @@ type Server struct {
 	store        *store.Store
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;
-	// bounded by log retention, fine for a PoC, page from the store when it grows.
+	// bounded by log retention; page from the store when memory pressure demands it.
 	mu        sync.Mutex
 	pipelines []*pipeline.Pipeline
 	jobs      map[int64]*pipeline.Job
