@@ -640,7 +640,33 @@ func (g *App) Login(code, redirect string) (forge.User, error) {
 			}
 		}
 	}
+	// Revoke the user token — it was needed only to list repos above.
+	if err := g.revokeToken(tok.AccessToken); err != nil {
+		log.Printf("github: revoking user token: %v", err)
+	}
 	return u, nil
+}
+
+// revokeToken calls the GitHub App token-revocation endpoint using Basic auth.
+// Failure is non-fatal; the caller logs it.
+func (g *App) revokeToken(token string) error {
+	body, _ := json.Marshal(map[string]string{"access_token": token})
+	req, err := http.NewRequest(http.MethodDelete, g.api+"/applications/"+g.clientID+"/token", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(g.clientID, g.clientSecret)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := g.http.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("status %s", resp.Status)
+	}
+	return nil
 }
 
 var (
