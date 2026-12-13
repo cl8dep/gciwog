@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -27,10 +28,15 @@ func (s *server) streamEvents(c *gin.Context) {
 	flusher.Flush()
 
 	ctx := c.Request.Context()
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ping.C:
+			fmt.Fprintf(c.Writer, ": ping\n\n")
+			flusher.Flush()
 		case ev, ok := <-ch:
 			if !ok {
 				return

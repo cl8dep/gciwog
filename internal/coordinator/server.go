@@ -296,6 +296,9 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	s.advance(p) // first-stage manual jobs, and jobs with nothing upstream that do not run
 	log.Printf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error)
 	s.bus.publish("pipeline", pipelineEvent{ID: p.ID, Status: p.Status()})
+	for _, j := range p.Jobs {
+		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: p.ID, Name: j.Name, Status: j.State})
+	}
 	return nil
 }
 
