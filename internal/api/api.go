@@ -37,6 +37,8 @@ type Control interface {
 	DeleteRunner(id int64) error
 	PublicURL() string
 	ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string)
+	// SubscribeTrace returns a channel signaled on new log data for jobID, closed when the job ends.
+	SubscribeTrace(jobID int64) (<-chan struct{}, func())
 }
 
 type server struct {

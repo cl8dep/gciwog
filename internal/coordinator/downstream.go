@@ -196,6 +196,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		msg := []byte("Downstream pipeline creation failed: " + err.Error() + "\n")
 		if s.store.AppendTrace(j.ID, len(j.Trace), msg) == nil {
 			j.Trace = append(j.Trace, msg...)
+			s.bcast.notify(j.ID)
 		}
 		changed = s.finish(j, pipeline.Failed, "downstream_pipeline_creation_failed", 0)
 	case t.Strategy != "depend":
