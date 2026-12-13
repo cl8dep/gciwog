@@ -239,6 +239,36 @@ watch(searchMatches, (matches) => {
   if (matches.length) virtualizer.value.scrollToIndex(matches[0], { align: 'center' });
 });
 
+type Segment = { cls: string; text: string };
+
+function highlightSegs(segs: Segment[], query: string, current: boolean): Segment[] {
+  if (!query) return segs;
+  const q = query.toLowerCase();
+  const out: Segment[] = [];
+  for (const seg of segs) {
+    const low = seg.text.toLowerCase();
+    let pos = 0, idx = low.indexOf(q);
+    if (idx === -1) { out.push(seg); continue; }
+    while (idx !== -1) {
+      if (idx > pos) out.push({ cls: seg.cls, text: seg.text.slice(pos, idx) });
+      out.push({ cls: `${seg.cls} term-match${current ? ' term-match-current' : ''}`, text: seg.text.slice(idx, idx + q.length) });
+      pos = idx + q.length;
+      idx = low.indexOf(q, pos);
+    }
+    if (pos < seg.text.length) out.push({ cls: seg.cls, text: seg.text.slice(pos) });
+  }
+  return out;
+}
+
+function segsFor(text: string, flatIdx: number): Segment[] {
+  const segs = ansi(text);
+  if (!searchQuery.value) return segs;
+  const isMatch = searchMatches.value.includes(flatIdx);
+  if (!isMatch) return segs;
+  const isCurrent = searchMatches.value[searchIdx.value] === flatIdx;
+  return highlightSegs(segs, searchQuery.value, isCurrent);
+}
+
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
@@ -319,40 +349,40 @@ const logState = computed(() => {
                       type="text"
                       placeholder="Search visible log output"
                       class="gl-form-input form-control"
-                      style="width:220px;border-radius:4px 0 0 4px;border-right:0"
+                      style="width:220px;border-radius:4px 0 0 4px;border-right:0;padding-right:1.75rem"
                       @keydown.enter.prevent="navMatch(1)"
                       @keydown.shift.enter.prevent="navMatch(-1)"
                     />
-                    <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-2 gl-top-1/2 gl-text-subtle gl-whitespace-nowrap" style="font-size:10px;transform:translateY(-50%)">
-                      {{ searchIdx + 1 }}/{{ searchMatches.length }}
-                    </span>
+                    <button v-if="searchQuery" type="button" aria-label="Clear" class="gl-absolute gl-border-none gl-bg-transparent gl-p-0 gl-cursor-pointer gl-text-subtle" style="right:6px;top:50%;transform:translateY(-50%);line-height:1" @click="searchQuery = ''">
+                      <Icon name="close" cls="s16 gl-fill-current" />
+                    </button>
                   </div>
-                  <button type="button" title="Search" aria-label="Search" class="btn gl-button btn-default btn-md btn-icon" style="border-radius:0 4px 4px 0" @click="navMatch(1)">
+                  <button v-gl-tooltip type="button" title="Search" aria-label="Search" class="btn gl-button btn-default btn-md btn-icon" style="border-radius:0 4px 4px 0" @click="navMatch(1)">
                     <Icon name="search-sm" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                 </div>
                 <div class="gl-button-group btn-group" role="group">
-                  <button type="button" title="Scroll to previous result" aria-label="Scroll to previous result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
+                  <button v-gl-tooltip type="button" title="Scroll to previous result" aria-label="Scroll to previous result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
                     <Icon name="chevron-up" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" title="Scroll to next result" aria-label="Scroll to next result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(1)">
+                  <button v-gl-tooltip type="button" title="Scroll to next result" aria-label="Scroll to next result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(1)">
                     <Icon name="chevron-down" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                 </div>
                 <div class="gl-button-group btn-group" role="group">
-                  <a :href="`/api/v1/jobs/${id}/trace/raw`" target="_blank" title="Show complete raw" aria-label="Show complete raw" class="btn gl-button btn-default btn-md btn-icon">
+                  <a v-gl-tooltip :href="`/api/v1/jobs/${id}/trace/raw`" target="_blank" title="Show complete raw" aria-label="Show complete raw" class="btn gl-button btn-default btn-md btn-icon">
                     <Icon name="doc-code" cls="s16 gl-fill-current gl-button-icon" />
                   </a>
-                  <button type="button" title="Scroll to next failure" aria-label="Scroll to next failure" class="btn gl-button btn-default btn-md btn-icon" :disabled="!failureOffsets.length" @click="navFailure">
+                  <button v-gl-tooltip type="button" title="Scroll to next failure" aria-label="Scroll to next failure" class="btn gl-button btn-default btn-md btn-icon" :disabled="!failureOffsets.length" @click="navFailure">
                     <Icon name="soft-wrap" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
+                  <button v-gl-tooltip type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
                     <Icon name="scroll_up" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" title="Scroll to bottom" aria-label="Scroll to bottom" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })">
+                  <button v-gl-tooltip type="button" title="Scroll to bottom" aria-label="Scroll to bottom" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })">
                     <Icon name="scroll_down" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" :title="fullscreen ? 'Exit full screen' : 'Show full screen'" :aria-label="fullscreen ? 'Exit full screen' : 'Show full screen'" :class="['btn gl-button btn-default btn-md btn-icon', fullscreen ? 'active' : '']" @click="toggleFullscreen">
+                  <button v-gl-tooltip type="button" :title="fullscreen ? 'Exit full screen' : 'Show full screen'" :aria-label="fullscreen ? 'Exit full screen' : 'Show full screen'" :class="['btn gl-button btn-default btn-md btn-icon', fullscreen ? 'active' : '']" @click="toggleFullscreen">
                     <Icon :name="fullscreen ? 'minimize' : 'maximize'" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                 </div>
@@ -385,7 +415,7 @@ const logState = computed(() => {
                       <template v-if="rowStep(flatRows[item.index]).lines.length">
                         <a class="job-log-line-number" :id="`L${rowStep(flatRows[item.index]).lines[0].n}`" :href="`#L${rowStep(flatRows[item.index]).lines[0].n}`" @click.stop>{{ rowStep(flatRows[item.index]).lines[0].n }}</a>
                         <span v-if="rowStep(flatRows[item.index]).lines[0].time" class="job-log-time">{{ rowStep(flatRows[item.index]).lines[0].time }}</span>
-                        <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowStep(flatRows[item.index]).lines[0].text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
+                        <span class="job-log-line-content"><span v-for="(seg, k) in segsFor(rowStep(flatRows[item.index]).lines[0].text, item.index)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
                       </template>
                       <span v-else class="job-log-line-content">{{ rowStep(flatRows[item.index]).name }}</span>
                       <span v-if="rowStep(flatRows[item.index]).start && rowStep(flatRows[item.index]).end" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">{{ clock(rowStep(flatRows[item.index]).end - rowStep(flatRows[item.index]).start) }}</span></span>
@@ -395,7 +425,7 @@ const logState = computed(() => {
                     <div class="js-log-line job-log-line">
                       <a class="job-log-line-number" :id="`L${rowLine(flatRows[item.index]).n}`" :href="`#L${rowLine(flatRows[item.index]).n}`">{{ rowLine(flatRows[item.index]).n }}</a>
                       <span v-if="rowLine(flatRows[item.index]).time" class="job-log-time">{{ rowLine(flatRows[item.index]).time }}</span>
-                      <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowLine(flatRows[item.index]).text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
+                      <span class="job-log-line-content"><span v-for="(seg, k) in segsFor(rowLine(flatRows[item.index]).text, item.index)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
                     </div>
                   </template>
                 </div>
