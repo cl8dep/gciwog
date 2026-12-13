@@ -21,6 +21,8 @@ func For(artifactType string) Parser {
 	switch artifactType {
 	case "junit":
 		return junitParser{}
+	case "terraform":
+		return terraformParser{}
 	default:
 		return nil
 	}
@@ -156,6 +158,24 @@ func (junitParser) Parse(r io.Reader) (any, error) {
 	var out any
 	err = json.Unmarshal(b, &out)
 	return out, err
+}
+
+// --- Terraform ---
+
+type terraformParser struct{}
+
+func (terraformParser) Name() string { return "terraform" }
+
+func (terraformParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.NewDecoder(r).Decode(&out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func firstNonEmpty(a, b string) string {
