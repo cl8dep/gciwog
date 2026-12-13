@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { get, post, type JobDetail, type JUnitSuite, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
+import Tabs from '../components/Tabs.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
@@ -168,6 +169,24 @@ watch(junitArtifact, async (a) => {
   if (!a) { junit.value = null; return; }
   try { junit.value = await get<JUnitSuite[]>(`/jobs/${id}/report/junit`); } catch { junit.value = null; }
 }, { immediate: true });
+
+const junitSummary = computed(() => {
+  if (!junit.value) return null;
+  const s = { total: 0, passed: 0, failed: 0, skipped: 0, errors: 0, duration: 0 };
+  for (const suite of junit.value) {
+    s.total += suite.total; s.passed += suite.passed; s.failed += suite.failed;
+    s.skipped += suite.skipped; s.errors += suite.errors; s.duration += suite.duration;
+  }
+  s.duration = Math.round(s.duration * 100) / 100;
+  return s;
+});
+
+const tabs = computed(() => {
+  const t: [string, string][] = [['log', 'Log']];
+  if (junit.value) t.push(['tests', 'Tests']);
+  return t;
+});
+const activeTab = computed(() => (route.query.tab as string) || 'log');
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
@@ -231,7 +250,9 @@ const logState = computed(() => {
             <p class="gl-mt-4 gl-mb-0 gl-text-subtle">{{ j.allow_failure ? 'This job is optional: the pipeline passes without it.' : 'The jobs after it wait until it runs.' }}</p>
             <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job</span></button>
           </section>
-          <div class="build-log-container gl-relative">
+          <Tabs param="tab" :tabs="tabs" :count="activeTab === 'tests' && junitSummary ? junitSummary.failed || undefined : undefined">
+            <div class="tab-content gl-tab-content">
+          <div v-show="activeTab === 'log'" class="build-log-container gl-relative">
             <div class="top-bar js-job-log-top-bar gl-flex gl-flex-wrap gl-items-center gl-justify-between gl-gap-3">
               <div class="gl-truncate">
                 <span>{{ logState }}</span>
@@ -297,48 +318,59 @@ const logState = computed(() => {
               <div v-if="j.status === 'running'" class="js-log-line job-log-line"><span class="job-log-line-content"><span class="term-bold">▍</span></span></div>
             </code>
           </div>
-        </div>
-        <div v-if="junit" class="gl-p-5">
-          <div v-for="suite in junit" :key="suite.name" class="gl-mb-6">
-            <div class="gl-flex gl-items-center gl-gap-3 gl-mb-3">
-              <h2 class="gl-my-0 gl-text-md gl-font-bold">{{ suite.name || 'Test suite' }}</h2>
-              <span class="gl-text-subtle gl-text-sm">{{ suite.passed }} passed</span>
-              <span v-if="suite.failed" class="gl-text-red-500 gl-text-sm">{{ suite.failed }} failed</span>
-              <span v-if="suite.errors" class="gl-text-red-500 gl-text-sm">{{ suite.errors }} errors</span>
-              <span v-if="suite.skipped" class="gl-text-subtle gl-text-sm">{{ suite.skipped }} skipped</span>
-              <span class="gl-text-subtle gl-text-sm">{{ suite.duration.toFixed(2) }}s</span>
+          <div v-if="activeTab === 'tests' && junit && junitSummary" class="gl-p-5">
+            <!-- Summary bar matching GitLab's Tests tab -->
+            <div class="gl-mb-5">
+              <div class="gl-flex gl-flex-wrap gl-gap-5 gl-mb-3 gl-text-sm">
+                <span><strong>{{ junitSummary.total }}</strong> tests</span>
+                <span :class="junitSummary.failed ? 'gl-text-red-500' : ''"><strong>{{ junitSummary.failed }}</strong> failures</span>
+                <span v-if="junitSummary.errors" class="gl-text-red-500"><strong>{{ junitSummary.errors }}</strong> errors</span>
+                <span class="gl-text-subtle"><strong>{{ junitSummary.skipped }}</strong> skipped</span>
+                <span class="gl-text-subtle">{{ junitSummary.total ? Math.round((junitSummary.passed / junitSummary.total) * 100) : 100 }}% success rate</span>
+                <span class="gl-text-subtle">{{ junitSummary.duration.toFixed(2) }}s</span>
+              </div>
+              <div class="gl-h-2 gl-rounded-full gl-overflow-hidden" style="background:var(--gl-color-red-500,#dd2b0e)">
+                <div class="gl-h-full gl-rounded-full" style="background:var(--gl-color-green-500,#108548)"
+                  :style="{ width: junitSummary.total ? `${Math.round((junitSummary.passed / junitSummary.total) * 100)}%` : '100%' }"></div>
+              </div>
             </div>
-            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
-              <thead>
-                <tr class="gl-border-b gl-border-default">
-                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Status</th>
-                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Test</th>
-                  <th class="gl-py-2 gl-text-right gl-font-bold">Duration</th>
-                </tr>
-              </thead>
-              <tbody>
-                <template v-for="c in suite.cases" :key="c.name + c.classname">
-                  <tr class="gl-border-b gl-border-subtle">
-                    <td class="gl-py-2 gl-pr-4">
-                      <span :class="['gl-badge badge badge-pill', c.status === 'passed' ? 'badge-success' : c.status === 'skipped' ? 'badge-warning' : 'badge-danger']">
-                        <span class="gl-badge-content">{{ c.status }}</span>
-                      </span>
-                    </td>
-                    <td class="gl-py-2 gl-pr-4 gl-break-all">
-                      <span v-if="c.classname" class="gl-text-subtle">{{ c.classname }}.</span>{{ c.name }}
-                    </td>
-                    <td class="gl-py-2 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ c.duration.toFixed(3) }}s</td>
+            <!-- Per-suite test tables -->
+            <div v-for="suite in junit" :key="suite.name" class="gl-mb-6">
+              <h2 v-if="junit.length > 1" class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold gl-text-subtle">{{ suite.name }}</h2>
+              <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+                <thead>
+                  <tr class="gl-border-b gl-border-default">
+                    <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold" style="width:90px">Status</th>
+                    <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Test</th>
+                    <th class="gl-py-2 gl-text-right gl-font-bold" style="width:80px">Duration</th>
                   </tr>
-                  <tr v-if="c.message" class="gl-border-b gl-border-subtle">
-                    <td />
-                    <td colspan="2" class="gl-pb-2 gl-pr-4">
-                      <pre class="gl-mb-0 gl-text-xs gl-whitespace-pre-wrap gl-text-red-500">{{ c.message }}</pre>
-                    </td>
-                  </tr>
-                </template>
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  <template v-for="c in suite.cases" :key="c.name + c.classname">
+                    <tr class="gl-border-b gl-border-subtle">
+                      <td class="gl-py-2 gl-pr-4">
+                        <span :class="['gl-badge badge badge-pill', c.status === 'passed' ? 'badge-success' : c.status === 'skipped' ? 'badge-warning' : 'badge-danger']">
+                          <span class="gl-badge-content">{{ c.status }}</span>
+                        </span>
+                      </td>
+                      <td class="gl-py-2 gl-pr-4 gl-break-all">
+                        <span v-if="c.classname" class="gl-text-subtle">{{ c.classname }}::</span>{{ c.name }}
+                      </td>
+                      <td class="gl-py-2 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ c.duration.toFixed(3) }}s</td>
+                    </tr>
+                    <tr v-if="c.message" class="gl-border-b gl-border-subtle">
+                      <td />
+                      <td colspan="2" class="gl-pb-3 gl-pr-4">
+                        <pre class="gl-mb-0 gl-mt-1 gl-text-xs gl-whitespace-pre-wrap gl-text-red-500 gl-bg-red-50 gl-p-3 gl-rounded-base">{{ c.message }}</pre>
+                      </td>
+                    </tr>
+                  </template>
+                </tbody>
+              </table>
+            </div>
           </div>
+            </div>
+          </Tabs>
         </div>
         <aside class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">
           <div class="build-sidebar">
