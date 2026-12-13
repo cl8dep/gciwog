@@ -20,6 +20,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 	g.GET("/jobs/:id", s.getJob)
 	g.GET("/jobs/:id/trace", s.getTrace)
 	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
+	g.GET("/jobs/:id/report/:type", s.getReport)
 	g.POST("/jobs/:id/play", s.playJob)
 	g.POST("/jobs/:id/retry", s.retryJob)
 	g.POST("/jobs/:id/cancel", s.cancelJob)
@@ -219,6 +220,28 @@ func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
 // @Failure 409 {object} Error "The job is not running"
 // @Router  /jobs/{id}/cancel [post]
 func (s *server) cancelJob(c *gin.Context) { s.act(c, s.ctl.Cancel) }
+
+func (s *server) getReport(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.job(c, jid, forge.Read); err != nil {
+		respond(c, err)
+		return
+	}
+	typ := c.Param("type")
+	data, err := s.store.Report(jid, typ)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if data == nil {
+		respond(c, errNotFound)
+		return
+	}
+	c.Data(http.StatusOK, "application/json", data)
+}
 
 // act runs a job action, which needs write access to the job's repository.
 func (s *server) act(c *gin.Context, do func(int64) error) {

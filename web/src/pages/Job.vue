@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { get, post, type JobDetail, type Trace } from '../api.ts';
+import { get, post, type JobDetail, type JUnitSuite, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -161,6 +161,13 @@ const rowLine = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'line' }>).line;
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
+
+const junit = ref<JUnitSuite[] | null>(null);
+const junitArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'junit'));
+watch(junitArtifact, async (a) => {
+  if (!a) { junit.value = null; return; }
+  try { junit.value = await get<JUnitSuite[]>(`/jobs/${id}/report/junit`); } catch { junit.value = null; }
+}, { immediate: true });
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
@@ -289,6 +296,48 @@ const logState = computed(() => {
               </div>
               <div v-if="j.status === 'running'" class="js-log-line job-log-line"><span class="job-log-line-content"><span class="term-bold">▍</span></span></div>
             </code>
+          </div>
+        </div>
+        <div v-if="junit" class="gl-p-5">
+          <div v-for="suite in junit" :key="suite.name" class="gl-mb-6">
+            <div class="gl-flex gl-items-center gl-gap-3 gl-mb-3">
+              <h2 class="gl-my-0 gl-text-md gl-font-bold">{{ suite.name || 'Test suite' }}</h2>
+              <span class="gl-text-subtle gl-text-sm">{{ suite.passed }} passed</span>
+              <span v-if="suite.failed" class="gl-text-red-500 gl-text-sm">{{ suite.failed }} failed</span>
+              <span v-if="suite.errors" class="gl-text-red-500 gl-text-sm">{{ suite.errors }} errors</span>
+              <span v-if="suite.skipped" class="gl-text-subtle gl-text-sm">{{ suite.skipped }} skipped</span>
+              <span class="gl-text-subtle gl-text-sm">{{ suite.duration.toFixed(2) }}s</span>
+            </div>
+            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+              <thead>
+                <tr class="gl-border-b gl-border-default">
+                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Status</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Test</th>
+                  <th class="gl-py-2 gl-text-right gl-font-bold">Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template v-for="c in suite.cases" :key="c.name + c.classname">
+                  <tr class="gl-border-b gl-border-subtle">
+                    <td class="gl-py-2 gl-pr-4">
+                      <span :class="['gl-badge badge badge-pill', c.status === 'passed' ? 'badge-success' : c.status === 'skipped' ? 'badge-warning' : 'badge-danger']">
+                        <span class="gl-badge-content">{{ c.status }}</span>
+                      </span>
+                    </td>
+                    <td class="gl-py-2 gl-pr-4 gl-break-all">
+                      <span v-if="c.classname" class="gl-text-subtle">{{ c.classname }}.</span>{{ c.name }}
+                    </td>
+                    <td class="gl-py-2 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ c.duration.toFixed(3) }}s</td>
+                  </tr>
+                  <tr v-if="c.message" class="gl-border-b gl-border-subtle">
+                    <td />
+                    <td colspan="2" class="gl-pb-2 gl-pr-4">
+                      <pre class="gl-mb-0 gl-text-xs gl-whitespace-pre-wrap gl-text-red-500">{{ c.message }}</pre>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
           </div>
         </div>
         <aside class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">

@@ -1,0 +1,73 @@
+package reports_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	. "gciwog/internal/coordinator/reports"
+)
+
+const sampleJUnit = `<?xml version="1.0"?>
+<testsuites>
+  <testsuite name="pkg/api" time="1.23">
+    <testcase name="TestGetJob" classname="api" time="0.5"/>
+    <testcase name="TestListJobs" classname="api" time="0.4">
+      <failure message="want 200, got 500">details here</failure>
+    </testcase>
+    <testcase name="TestCancel" classname="api" time="0.1">
+      <skipped message="not implemented"/>
+    </testcase>
+  </testsuite>
+</testsuites>`
+
+func TestJUnitParser(t *testing.T) {
+	p := For("junit")
+	if p == nil {
+		t.Fatal("For(junit) returned nil")
+	}
+	data, err := p.Parse(strings.NewReader(sampleJUnit))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(data)
+	var suites []map[string]any
+	if err := json.Unmarshal(b, &suites); err != nil {
+		t.Fatal(err)
+	}
+	if len(suites) != 1 {
+		t.Fatalf("want 1 suite, got %d", len(suites))
+	}
+	s := suites[0]
+	if s["name"] != "pkg/api" {
+		t.Errorf("suite name: %v", s["name"])
+	}
+	cases := s["cases"].([]any)
+	if len(cases) != 3 {
+		t.Fatalf("want 3 cases, got %d", len(cases))
+	}
+	c0 := cases[0].(map[string]any)
+	if c0["status"] != "passed" {
+		t.Errorf("case 0 status: %v", c0["status"])
+	}
+	c1 := cases[1].(map[string]any)
+	if c1["status"] != "failed" {
+		t.Errorf("case 1 status: %v", c1["status"])
+	}
+	if c1["message"] != "want 200, got 500" {
+		t.Errorf("case 1 message: %v", c1["message"])
+	}
+	c2 := cases[2].(map[string]any)
+	if c2["status"] != "skipped" {
+		t.Errorf("case 2 status: %v", c2["status"])
+	}
+}
+
+func TestForUnknown(t *testing.T) {
+	if For("archive") != nil {
+		t.Error("archive should not have a parser")
+	}
+	if For("sast") != nil {
+		t.Error("sast should not have a parser yet")
+	}
+}

@@ -1,0 +1,142 @@
+// Package reports parses artifact reports uploaded by gitlab-runner.
+package reports
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"io"
+)
+
+// Parser parses a report artifact and returns a JSON-serializable value.
+type Parser interface {
+	Parse(r io.Reader) (any, error)
+}
+
+// For returns the parser for the given artifact_type, or nil if the type is not a parsed report.
+func For(artifactType string) Parser {
+	switch artifactType {
+	case "junit":
+		return junitParser{}
+	default:
+		return nil
+	}
+}
+
+// --- JUnit ---
+
+type junitParser struct{}
+
+type JUnitSuite struct {
+	Name     string      `json:"name"`
+	Total    int         `json:"total"`
+	Passed   int         `json:"passed"`
+	Failed   int         `json:"failed"`
+	Skipped  int         `json:"skipped"`
+	Errors   int         `json:"errors"`
+	Duration float64     `json:"duration"`
+	Cases    []JUnitCase `json:"cases"`
+}
+
+type JUnitCase struct {
+	Suite     string  `json:"suite"`
+	Name      string  `json:"name"`
+	Classname string  `json:"classname,omitempty"`
+	Duration  float64 `json:"duration"`
+	Status    string  `json:"status"` // passed, failed, skipped, error
+	Message   string  `json:"message,omitempty"`
+}
+
+func (junitParser) Parse(r io.Reader) (any, error) {
+	type xmlCase struct {
+		Name      string  `xml:"name,attr"`
+		Classname string  `xml:"classname,attr"`
+		Time      float64 `xml:"time,attr"`
+		Failure   *struct {
+			Message string `xml:"message,attr"`
+			Body    string `xml:",chardata"`
+		} `xml:"failure"`
+		Error *struct {
+			Message string `xml:"message,attr"`
+			Body    string `xml:",chardata"`
+		} `xml:"error"`
+		Skipped *struct {
+			Message string `xml:"message,attr"`
+		} `xml:"skipped"`
+	}
+	type xmlSuite struct {
+		Name  string    `xml:"name,attr"`
+		Time  float64   `xml:"time,attr"`
+		Cases []xmlCase `xml:"testcase"`
+	}
+	type xmlSuites struct {
+		Suites []xmlSuite `xml:"testsuite"`
+	}
+
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+
+	// Accept both <testsuites> wrapper and bare <testsuite>.
+	var root xmlSuites
+	if err := xml.Unmarshal(raw, &root); err != nil {
+		return nil, err
+	}
+	if len(root.Suites) == 0 {
+		var single xmlSuite
+		if err := xml.Unmarshal(raw, &single); err != nil {
+			return nil, err
+		}
+		root.Suites = []xmlSuite{single}
+	}
+
+	var suites []JUnitSuite
+	for _, xs := range root.Suites {
+		s := JUnitSuite{Name: xs.Name, Duration: xs.Time}
+		for _, xc := range xs.Cases {
+			c := JUnitCase{Suite: xs.Name, Name: xc.Name, Classname: xc.Classname, Duration: xc.Time}
+			switch {
+			case xc.Failure != nil:
+				c.Status = "failed"
+				c.Message = firstNonEmpty(xc.Failure.Message, xc.Failure.Body)
+			case xc.Error != nil:
+				c.Status = "error"
+				c.Message = firstNonEmpty(xc.Error.Message, xc.Error.Body)
+			case xc.Skipped != nil:
+				c.Status = "skipped"
+				c.Message = xc.Skipped.Message
+			default:
+				c.Status = "passed"
+			}
+			s.Cases = append(s.Cases, c)
+			s.Total++
+			switch c.Status {
+			case "passed":
+				s.Passed++
+			case "failed":
+				s.Failed++
+			case "skipped":
+				s.Skipped++
+			case "error":
+				s.Errors++
+			}
+		}
+		suites = append(suites, s)
+	}
+
+	// Wrap in a JSON-round-trippable map so the API can return it as-is.
+	b, err := json.Marshal(suites)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	err = json.Unmarshal(b, &out)
+	return out, err
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
