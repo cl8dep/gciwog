@@ -18,6 +18,7 @@ import (
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
+	"gciwog/internal/forge/bitbucket"
 	"gciwog/internal/forge/forgejo"
 	"gciwog/internal/forge/github"
 	"gciwog/internal/forge/gogs"
@@ -105,6 +106,23 @@ func main() {
 			gg.EnableLogin(id, secret)
 			logins["gogs"] = gg
 			log.Printf("gogs: sign in with callback URL %s/auth/callback", publicURL)
+		}
+	}
+
+	if os.Getenv("BITBUCKET_TOKEN") != "" {
+		bb, err := bitbucket.New(os.Getenv("BITBUCKET_USERNAME"), os.Getenv("BITBUCKET_TOKEN"), os.Getenv("BITBUCKET_WEBHOOK_SECRET"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		forges["bitbucket"] = bb
+		log.Printf("bitbucket: webhook at %s/hooks/bitbucket", publicURL)
+		if id, secret := os.Getenv("BITBUCKET_CLIENT_ID"), os.Getenv("BITBUCKET_CLIENT_SECRET"); id != "" || secret != "" {
+			if id == "" || secret == "" {
+				log.Fatal("BITBUCKET_CLIENT_ID and BITBUCKET_CLIENT_SECRET go together")
+			}
+			bb.EnableLogin(id, secret)
+			logins["bitbucket"] = bb
+			log.Printf("bitbucket: sign in with callback URL %s/auth/callback", publicURL)
 		}
 	}
 
