@@ -16,6 +16,7 @@ import (
 func (s *server) pipelineRoutes(g gin.IRouter) {
 	g.GET("/pipelines", s.listPipelines)
 	g.GET("/pipelines/:id", s.getPipeline)
+	g.GET("/pipelines/:id/report/:type", s.getPipelineReport)
 	g.POST("/pipelines/:id/cancel", s.cancelPipeline)
 }
 
@@ -104,6 +105,24 @@ func (s *server) getPipeline(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+func (s *server) getPipelineReport(c *gin.Context) {
+	pid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.pipeline(c, pid, forge.Read); err != nil {
+		respond(c, err)
+		return
+	}
+	typ := c.Param("type")
+	reports, err := s.store.PipelineReports(pid, typ)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, reports)
 }
 
 // cancelPipeline godoc

@@ -2,9 +2,8 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { get, post, type JobDetail, type JUnitSuite, type Trace } from '../api.ts';
+import { get, post, type JobDetail, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
-import Tabs from '../components/Tabs.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
@@ -160,33 +159,34 @@ import type { FlatRow } from '../log.ts';
 const rowStep = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'header' }>).step;
 const rowLine = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'line' }>).line;
 
+// Log toolbar: search, wrap, fullscreen
+const searchQuery = ref('');
+const searchIdx = ref(0);
+const wrapLines = ref(false);
+const fullscreen = ref(false);
+
+const stripAnsi = (s: string) => s.replace(/\x1b\[[^m]*m/g, '');
+
+const rowText = (r: FlatRow) =>
+  r.kind === 'line' ? stripAnsi(r.line.text) : (r.step.lines[0] ? stripAnsi(r.step.lines[0].text) : r.step.name);
+
+const searchMatches = computed(() => {
+  const q = searchQuery.value.toLowerCase();
+  if (!q) return [] as number[];
+  return flatRows.value.map((r, i) => ({ i, t: rowText(r).toLowerCase() })).filter(r => r.t.includes(q)).map(r => r.i);
+});
+
+function navMatch(dir: 1 | -1) {
+  if (!searchMatches.value.length) return;
+  searchIdx.value = (searchIdx.value + dir + searchMatches.value.length) % searchMatches.value.length;
+  virtualizer.value.scrollToIndex(searchMatches.value[searchIdx.value], { align: 'center' });
+}
+
+watch(searchMatches, () => { searchIdx.value = 0; });
+
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
-const junit = ref<JUnitSuite[] | null>(null);
-const junitArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'junit'));
-watch(junitArtifact, async (a) => {
-  if (!a) { junit.value = null; return; }
-  try { junit.value = await get<JUnitSuite[]>(`/jobs/${id}/report/junit`); } catch { junit.value = null; }
-}, { immediate: true });
-
-const junitSummary = computed(() => {
-  if (!junit.value) return null;
-  const s = { total: 0, passed: 0, failed: 0, skipped: 0, errors: 0, duration: 0 };
-  for (const suite of junit.value) {
-    s.total += suite.total; s.passed += suite.passed; s.failed += suite.failed;
-    s.skipped += suite.skipped; s.errors += suite.errors; s.duration += suite.duration;
-  }
-  s.duration = Math.round(s.duration * 100) / 100;
-  return s;
-});
-
-const tabs = computed(() => {
-  const t: [string, string][] = [['log', 'Log']];
-  if (junit.value) t.push(['tests', 'Tests']);
-  return t;
-});
-const activeTab = computed(() => (route.query.tab as string) || 'log');
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
@@ -250,30 +250,56 @@ const logState = computed(() => {
             <p class="gl-mt-4 gl-mb-0 gl-text-subtle">{{ j.allow_failure ? 'This job is optional: the pipeline passes without it.' : 'The jobs after it wait until it runs.' }}</p>
             <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job</span></button>
           </section>
-          <Tabs param="tab" :tabs="tabs" :count="activeTab === 'tests' && junitSummary ? junitSummary.failed || undefined : undefined">
-            <div class="tab-content gl-tab-content">
-          <div v-show="activeTab === 'log'" class="build-log-container gl-relative">
+          <div :class="['build-log-container gl-relative', fullscreen ? 'build-log-fullscreen' : '']">
             <div class="top-bar js-job-log-top-bar gl-flex gl-flex-wrap gl-items-center gl-justify-between gl-gap-3">
               <div class="gl-truncate">
                 <span>{{ logState }}</span>
                 <span class="gl-ml-2 gl-text-subtle">Log timestamps in UTC.</span>
               </div>
-              <div class="gl-button-group btn-group" role="group">
-                <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
-                  <Icon name="scroll_up" cls="s16 gl-fill-current gl-button-icon" />
-                </button>
-                <button
-                  type="button"
-                  title="Scroll to bottom"
-                  aria-label="Scroll to bottom"
-                  class="btn gl-button btn-default btn-md btn-icon"
-                  @click="box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })"
-                >
-                  <Icon name="scroll_down" cls="s16 gl-fill-current gl-button-icon" />
-                </button>
+              <div class="gl-flex gl-items-center gl-gap-2 gl-flex-wrap">
+                <div class="gl-relative gl-flex gl-items-center">
+                  <input
+                    v-model="searchQuery"
+                    type="search"
+                    placeholder="Search visible log output"
+                    class="gl-form-input form-control"
+                    style="width:200px;padding-right:4rem"
+                    @keydown.enter.prevent="navMatch(1)"
+                    @keydown.shift.enter.prevent="navMatch(-1)"
+                  />
+                  <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-9 gl-text-xs gl-text-subtle gl-whitespace-nowrap">
+                    {{ searchIdx + 1 }}/{{ searchMatches.length }}
+                  </span>
+                  <Icon name="search-sm" cls="s16 gl-fill-current gl-absolute gl-right-3 gl-pointer-events-none gl-text-subtle" />
+                </div>
+                <div class="gl-button-group btn-group" role="group">
+                  <button type="button" title="Previous match" aria-label="Previous match" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
+                    <Icon name="arrow-up" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                  <button type="button" title="Next match" aria-label="Next match" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(1)">
+                    <Icon name="arrow-down" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                </div>
+                <div class="gl-button-group btn-group" role="group">
+                  <a :href="`/api/v1/jobs/${id}/trace`" target="_blank" title="Show raw log" aria-label="Show raw log" class="btn gl-button btn-default btn-md btn-icon">
+                    <Icon name="log" cls="s16 gl-fill-current gl-button-icon" />
+                  </a>
+                  <button type="button" :title="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :class="['btn gl-button btn-default btn-md btn-icon', wrapLines ? 'active' : '']" @click="wrapLines = !wrapLines">
+                    <Icon :name="wrapLines ? 'soft-unwrap' : 'soft-wrap'" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                  <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
+                    <Icon name="scroll_up" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                  <button type="button" title="Scroll to bottom" aria-label="Scroll to bottom" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })">
+                    <Icon name="scroll_down" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                  <button type="button" :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'" :class="['btn gl-button btn-default btn-md btn-icon', fullscreen ? 'active' : '']" @click="fullscreen = !fullscreen">
+                    <Icon :name="fullscreen ? 'collapse' : 'expand'" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
+                </div>
               </div>
             </div>
-            <code ref="box" class="job-log gl-block" @scroll="onScroll">
+            <code ref="box" :class="['job-log gl-block', wrapLines ? 'job-log-wrap' : '']" @scroll="onScroll">
               <div v-if="j.log_expired" class="js-log-line job-log-line">
                 <span class="job-log-line-content"><span class="term-fg-l-black">This job's log has expired and was deleted by the log retention policy.</span></span>
               </div>
@@ -318,59 +344,6 @@ const logState = computed(() => {
               <div v-if="j.status === 'running'" class="js-log-line job-log-line"><span class="job-log-line-content"><span class="term-bold">▍</span></span></div>
             </code>
           </div>
-          <div v-if="activeTab === 'tests' && junit && junitSummary" class="gl-p-5">
-            <!-- Summary bar matching GitLab's Tests tab -->
-            <div class="gl-mb-5">
-              <div class="gl-flex gl-flex-wrap gl-gap-5 gl-mb-3 gl-text-sm">
-                <span><strong>{{ junitSummary.total }}</strong> tests</span>
-                <span :class="junitSummary.failed ? 'gl-text-red-500' : ''"><strong>{{ junitSummary.failed }}</strong> failures</span>
-                <span v-if="junitSummary.errors" class="gl-text-red-500"><strong>{{ junitSummary.errors }}</strong> errors</span>
-                <span class="gl-text-subtle"><strong>{{ junitSummary.skipped }}</strong> skipped</span>
-                <span class="gl-text-subtle">{{ junitSummary.total ? Math.round((junitSummary.passed / junitSummary.total) * 100) : 100 }}% success rate</span>
-                <span class="gl-text-subtle">{{ junitSummary.duration.toFixed(2) }}s</span>
-              </div>
-              <div class="gl-h-2 gl-rounded-full gl-overflow-hidden" style="background:var(--gl-color-red-500,#dd2b0e)">
-                <div class="gl-h-full gl-rounded-full" style="background:var(--gl-color-green-500,#108548)"
-                  :style="{ width: junitSummary.total ? `${Math.round((junitSummary.passed / junitSummary.total) * 100)}%` : '100%' }"></div>
-              </div>
-            </div>
-            <!-- Per-suite test tables -->
-            <div v-for="suite in junit" :key="suite.name" class="gl-mb-6">
-              <h2 v-if="junit.length > 1" class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold gl-text-subtle">{{ suite.name }}</h2>
-              <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
-                <thead>
-                  <tr class="gl-border-b gl-border-default">
-                    <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold" style="width:90px">Status</th>
-                    <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Test</th>
-                    <th class="gl-py-2 gl-text-right gl-font-bold" style="width:80px">Duration</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <template v-for="c in suite.cases" :key="c.name + c.classname">
-                    <tr class="gl-border-b gl-border-subtle">
-                      <td class="gl-py-2 gl-pr-4">
-                        <span :class="['gl-badge badge badge-pill', c.status === 'passed' ? 'badge-success' : c.status === 'skipped' ? 'badge-warning' : 'badge-danger']">
-                          <span class="gl-badge-content">{{ c.status }}</span>
-                        </span>
-                      </td>
-                      <td class="gl-py-2 gl-pr-4 gl-break-all">
-                        <span v-if="c.classname" class="gl-text-subtle">{{ c.classname }}::</span>{{ c.name }}
-                      </td>
-                      <td class="gl-py-2 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ c.duration.toFixed(3) }}s</td>
-                    </tr>
-                    <tr v-if="c.message" class="gl-border-b gl-border-subtle">
-                      <td />
-                      <td colspan="2" class="gl-pb-3 gl-pr-4">
-                        <pre class="gl-mb-0 gl-mt-1 gl-text-xs gl-whitespace-pre-wrap gl-text-red-500 gl-bg-red-50 gl-p-3 gl-rounded-base">{{ c.message }}</pre>
-                      </td>
-                    </tr>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-          </div>
-            </div>
-          </Tabs>
         </div>
         <aside class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">
           <div class="build-sidebar">
