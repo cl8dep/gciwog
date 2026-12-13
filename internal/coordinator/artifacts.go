@@ -122,7 +122,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 
 		if p := reports.For(a.Type); p != nil {
 			go func() {
-				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), a.Type))
+				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), filepath.Base(a.Type)))
 				if err != nil {
 					log.Printf("job %d: open report %s: %v", jobID, a.Type, err)
 					return

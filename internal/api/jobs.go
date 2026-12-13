@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -185,11 +186,15 @@ func (s *server) getRawTrace(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	const rawLimit = 50 << 20 // 50 MiB cap for raw view
-	data, _, _, err := s.store.Trace(j.ID, 0, rawLimit)
+	const rawLimit = 50 << 20 // 50 MiB hard cap
+	const downloadThreshold = 20 << 20
+	data, _, size, err := s.store.Trace(j.ID, 0, rawLimit)
 	if err != nil {
 		respond(c, err)
 		return
+	}
+	if size > downloadThreshold {
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="job-%d.log"`, j.ID))
 	}
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
 }
