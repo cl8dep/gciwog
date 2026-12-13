@@ -71,7 +71,6 @@ one-liner:
 
 func TestParseRejectsUnsupportedKeywords(t *testing.T) {
 	for in, want := range map[string]string{
-		"build:\n  script: [x]\n  resource_group: prod\n":                           "job build: unsupported keywords: resource_group",
 		".t: &t {release: {}}\nbuild:\n  <<: *t\n  script: [x]\n":                   "release: tag_name is required",
 		"build:\n  script: [x]\n  release: {tag_name: v1, milestones: [m]}\n":       "release: milestones is not supported",
 		"workflow:\n  auto_cancel: {on_new_commit: always}\nbuild: {script: [x]}\n": "on_new_commit must be conservative, interruptible or none",
@@ -88,5 +87,15 @@ func TestParseRejectsUnsupportedKeywords(t *testing.T) {
 		if _, err := Parse([]byte(in), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q:\n got %v\nwant %q", in, err, want)
 		}
+	}
+}
+
+func TestResourceGroupParses(t *testing.T) {
+	jobs, err := Parse([]byte("build:\n  script: [x]\n  resource_group: prod\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs[0].Spec.ResourceGroup != "prod" {
+		t.Fatalf("resource_group: got %q, want prod", jobs[0].Spec.ResourceGroup)
 	}
 }

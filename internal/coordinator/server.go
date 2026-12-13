@@ -346,6 +346,23 @@ func (s *Server) next(r *store.Runner) *pipeline.Job {
 			if j.State != pipeline.Pending || j.Spec.Trigger != nil || !canRun(r, j) {
 				continue
 			}
+			if j.Spec.ResourceGroup != "" {
+				occupied := false
+			outer:
+				for _, p2 := range s.pipelines {
+					for _, j2 := range p2.Current() {
+						if j2.ID != j.ID &&
+							j2.Spec.ResourceGroup == j.Spec.ResourceGroup &&
+							j2.State == pipeline.Running {
+							occupied = true
+							break outer
+						}
+					}
+				}
+				if occupied {
+					continue
+				}
+			}
 			if done, _, _ := gate(j); done {
 				return j
 			}
