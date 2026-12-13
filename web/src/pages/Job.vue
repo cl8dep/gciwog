@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from 'vue';
+import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { get, post, type JobDetail, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
@@ -8,7 +9,7 @@ import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import { active, ago, clock, fromNow, long, stamp, words } from '../format.ts';
-import { ansi, parseSteps } from '../log.ts';
+import { ansi, flattenSteps, parseSteps } from '../log.ts';
 import { usePoll } from '../poll.ts';
 
 const route = useRoute();
@@ -16,45 +17,122 @@ const id = route.params.id as string;
 const j = ref<JobDetail>();
 const failed = ref('');
 
-// The log is read in parts from where the last read ended, so a running job only fetches what is new.
-const LOG_CAP = 2 * 1024 * 1024; // cap DOM to 2 MB; older content is discarded
-const log = ref('');
-let logEnd = 0;
-let logStart = 0; // byte offset where log.value starts (> 0 when truncated)
-const truncated = computed(() => logStart > 0);
-const steps = computed(() => parseSteps(log.value));
+// Log window: at most 2 MB of raw log bytes in memory. Older content is evicted on scroll.
+// ponytail: char index used as byte offset proxy — valid for ASCII CI output (ANSI + shell text).
+const WIN = 1 << 21; // 2 MB
+const CHUNK = WIN >> 1; // fetch half the window at a time
+
+const win = ref('');
+let winStart = 0;   // byte offset of win.value[0]
+let winEnd = 0;     // byte offset past win.value
+let totalSize = 0;  // total log bytes on the server
+const hasBefore = ref(false);
+const hasAfter = ref(false);
+let loading = false;
+let initialized = false;
+
 const folded = reactive(new Set<string>());
-const box = ref<HTMLElement>();
+const flatRows = computed(() => flattenSteps(parseSteps(win.value), folded));
+
+// Virtual scroller
+const box = ref<HTMLElement | null>(null);
+const virtualizer = useVirtualizer(computed(() => ({
+  count: flatRows.value.length,
+  getScrollElement: () => box.value,
+  estimateSize: () => 20,
+  overscan: 30,
+})));
+const virtualItems = computed(() => virtualizer.value.getVirtualItems());
+const totalHeight = computed(() => virtualizer.value.getTotalSize());
+
 const atBottom = () => !!box.value && box.value.scrollHeight - box.value.scrollTop - box.value.clientHeight < 24;
 
-// readLog reads the log from logEnd to its end, and where that end is.
-async function readLog(): Promise<{ text: string; next: number }> {
-  let text = '';
-  let next = logEnd;
-  for (;;) {
-    const t = await get<Trace>(`/jobs/${id}/trace?offset=${next}`);
-    text += t.content;
-    next = t.next;
-    if (!t.content || next >= t.size) return { text, next };
+function appendContent(content: string, end: number, size: number) {
+  win.value += content;
+  winEnd = end;
+  totalSize = size;
+  hasAfter.value = winEnd < totalSize;
+  if (win.value.length > WIN) {
+    const trim = win.value.length - WIN;
+    win.value = win.value.slice(trim);
+    winStart += trim;
+    hasBefore.value = true;
   }
+}
+
+async function loadBefore() {
+  if (loading || !hasBefore.value) return;
+  loading = true;
+  try {
+    const fetchAt = Math.max(0, winStart - CHUNK);
+    const t = await get<Trace>(`/jobs/${id}/trace?offset=${fetchAt}`);
+    // slice to avoid overlap with existing window (char ≈ byte for ASCII)
+    const content = t.content.slice(0, winStart - t.offset);
+    if (!content) return;
+    const prevLen = flatRows.value.length;
+    win.value = content + win.value;
+    winStart = fetchAt;
+    hasBefore.value = winStart > 0;
+    if (win.value.length > WIN) {
+      win.value = win.value.slice(0, WIN);
+      winEnd = winStart + win.value.length; // approximate
+      hasAfter.value = winEnd < totalSize;
+    }
+    await nextTick();
+    // Maintain scroll position after prepending rows above the viewport
+    const added = flatRows.value.length - prevLen;
+    if (box.value && added > 0) virtualizer.value.scrollToOffset(box.value.scrollTop + added * 20);
+  } finally {
+    loading = false;
+  }
+}
+
+async function loadAfter() {
+  if (loading || !hasAfter.value) return;
+  loading = true;
+  try {
+    const t = await get<Trace>(`/jobs/${id}/trace?offset=${winEnd}`);
+    if (t.content) appendContent(t.content, t.next, t.size);
+  } finally {
+    loading = false;
+  }
+}
+
+function onScroll() {
+  if (!box.value || loading) return;
+  const { scrollTop, clientHeight, scrollHeight } = box.value;
+  if (hasBefore.value && scrollTop < 300) loadBefore();
+  if (hasAfter.value && scrollHeight - scrollTop - clientHeight < 300) loadAfter();
 }
 
 let first = true;
 const { run, error } = usePoll(async () => {
   const data = await get<JobDetail>(`/jobs/${id}`);
-  const more = data.log_expired ? { text: '', next: logEnd } : await readLog();
+  const t = data.log_expired
+    ? null
+    : initialized
+      ? await get<Trace>(`/jobs/${id}/trace?offset=${winEnd}`)
+      : await get<Trace>(`/jobs/${id}/trace?offset=${-CHUNK}`);
   return () => {
     const follow = atBottom();
     j.value = data;
-    log.value += more.text;
-    logEnd = more.next;
-    if (log.value.length > LOG_CAP) {
-      const trim = log.value.length - LOG_CAP;
-      log.value = log.value.slice(trim);
-      logStart += trim;
+    if (t) {
+      if (!initialized) {
+        win.value = t.content;
+        winStart = t.offset;
+        winEnd = t.next;
+        totalSize = t.size;
+        hasBefore.value = winStart > 0;
+        hasAfter.value = winEnd < totalSize;
+        initialized = true;
+      } else if (t.content) {
+        appendContent(t.content, t.next, t.size);
+      }
     }
-    // A running job opens at the tail of its log, like GitLab, and follows it while scrolled to the bottom.
-    if (more.text && (follow || (first && data.status === 'running'))) nextTick(() => box.value?.scrollTo({ top: box.value.scrollHeight }));
+    // A running job opens at the tail and follows it while scrolled to the bottom.
+    if (t?.content && (follow || (first && active(data.status)))) {
+      nextTick(() => box.value?.scrollTo({ top: box.value!.scrollHeight }));
+    }
     first = false;
     return active(data.status) || (!!data.downstream && active(data.downstream.status));
   };
@@ -76,12 +154,17 @@ function toggle(name: string) {
   else folded.add(name);
 }
 
+// Type helpers for the template — vue-tsc can't narrow union types through v-if kind checks.
+import type { FlatRow } from '../log.ts';
+const rowStep = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'header' }>).step;
+const rowLine = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'line' }>).line;
+
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
-  if (steps.value.length) return truncated.value ? 'Showing the last part of the log' : 'Showing the full log';
+  if (flatRows.value.length) return hasBefore.value || hasAfter.value ? 'Showing part of the log' : 'Showing the full log';
   if (s === 'pending') return 'This job is waiting for a runner';
   if (s === 'skipped' || s === 'manual') return 'This job did not run';
   return 'Waiting for log output';
@@ -162,32 +245,44 @@ const logState = computed(() => {
                 </button>
               </div>
             </div>
-            <code ref="box" class="job-log gl-block">
+            <code ref="box" class="job-log gl-block" @scroll="onScroll">
               <div v-if="j.log_expired" class="js-log-line job-log-line">
                 <span class="job-log-line-content"><span class="term-fg-l-black">This job's log has expired and was deleted by the log retention policy.</span></span>
               </div>
-              <div v-if="truncated" class="js-log-line job-log-line">
-                <span class="job-log-line-content"><span class="term-fg-l-black">Earlier output not shown (log exceeds 2 MB).</span></span>
+              <div v-else-if="hasBefore" class="js-log-line job-log-line">
+                <span class="job-log-line-content">
+                  <span class="term-fg-l-black">Earlier output not loaded. </span>
+                  <a class="gl-link" role="button" style="cursor:pointer" @click.prevent="loadBefore">Load more</a>
+                </span>
               </div>
-              <template v-for="(s, i) in steps" :key="i">
-                <div v-if="s.name" :class="['js-log-line job-log-line-header job-log-line', { closed: folded.has(s.name) }]" role="button" @click="toggle(s.name)">
-                  <Icon :name="folded.has(s.name) ? 'chevron-lg-right' : 'chevron-lg-down'" cls="s16 gl-fill-current arrow gl-absolute gl-top-2" />
-                  <template v-if="s.lines.length">
-                    <a class="job-log-line-number" :id="`L${s.lines[0].n}`" :href="`#L${s.lines[0].n}`" @click.stop>{{ s.lines[0].n }}</a>
-                    <span v-if="s.lines[0].time" class="job-log-time">{{ s.lines[0].time }}</span>
-                    <span class="job-log-line-content"><span v-for="(seg, k) in ansi(s.lines[0].text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
+              <!-- Virtual scroll: spacer sets total height; only visible rows are rendered. -->
+              <div :style="{ height: `${totalHeight}px`, position: 'relative' }">
+                <div :style="{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${virtualItems[0]?.start ?? 0}px)` }">
+                  <template v-for="item in virtualItems" :key="String(item.key)">
+                    <div :data-index="item.index" :ref="(el) => virtualizer.measureElement(el as Element)">
+                      <template v-if="flatRows[item.index]?.kind === 'header'">
+                        <div :class="['js-log-line job-log-line-header job-log-line', { closed: folded.has(rowStep(flatRows[item.index]).name) }]" role="button" @click="toggle(rowStep(flatRows[item.index]).name)">
+                          <Icon :name="folded.has(rowStep(flatRows[item.index]).name) ? 'chevron-lg-right' : 'chevron-lg-down'" cls="s16 gl-fill-current arrow gl-absolute gl-top-2" />
+                          <template v-if="rowStep(flatRows[item.index]).lines.length">
+                            <a class="job-log-line-number" :id="`L${rowStep(flatRows[item.index]).lines[0].n}`" :href="`#L${rowStep(flatRows[item.index]).lines[0].n}`" @click.stop>{{ rowStep(flatRows[item.index]).lines[0].n }}</a>
+                            <span v-if="rowStep(flatRows[item.index]).lines[0].time" class="job-log-time">{{ rowStep(flatRows[item.index]).lines[0].time }}</span>
+                            <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowStep(flatRows[item.index]).lines[0].text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
+                          </template>
+                          <span v-else class="job-log-line-content">{{ rowStep(flatRows[item.index]).name }}</span>
+                          <span v-if="rowStep(flatRows[item.index]).start && rowStep(flatRows[item.index]).end" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">{{ clock(rowStep(flatRows[item.index]).end - rowStep(flatRows[item.index]).start) }}</span></span>
+                        </div>
+                      </template>
+                      <template v-else-if="flatRows[item.index]?.kind === 'line'">
+                        <div class="js-log-line job-log-line">
+                          <a class="job-log-line-number" :id="`L${rowLine(flatRows[item.index]).n}`" :href="`#L${rowLine(flatRows[item.index]).n}`">{{ rowLine(flatRows[item.index]).n }}</a>
+                          <span v-if="rowLine(flatRows[item.index]).time" class="job-log-time">{{ rowLine(flatRows[item.index]).time }}</span>
+                          <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowLine(flatRows[item.index]).text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
+                        </div>
+                      </template>
+                    </div>
                   </template>
-                  <span v-else class="job-log-line-content">{{ s.name }}</span>
-                  <span v-if="s.start && s.end" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">{{ clock(s.end - s.start) }}</span></span>
                 </div>
-                <div v-show="!folded.has(s.name)">
-                  <div v-for="l in s.name ? s.lines.slice(1) : s.lines" :key="l.n" class="js-log-line job-log-line">
-                    <a class="job-log-line-number" :id="`L${l.n}`" :href="`#L${l.n}`">{{ l.n }}</a>
-                    <span v-if="l.time" class="job-log-time">{{ l.time }}</span>
-                    <span class="job-log-line-content"><span v-for="(seg, k) in ansi(l.text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
-                  </div>
-                </div>
-              </template>
+              </div>
               <div v-if="j.status === 'running'" class="js-log-line job-log-line"><span class="job-log-line-content"><span class="term-bold">▍</span></span></div>
             </code>
           </div>

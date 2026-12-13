@@ -4,6 +4,24 @@ export interface Line { n: number; time: string; text: string }
 export interface Step { name: string; start: number; end: number; lines: Line[] }
 export interface Segment { text: string; cls: string }
 
+export type FlatRow = { kind: 'header'; step: Step } | { kind: 'line'; line: Line }
+
+// flattenSteps produces a flat array for virtual scrolling. Folded sections collapse to their header.
+export function flattenSteps(steps: Step[], folded: Set<string>): FlatRow[] {
+  const rows: FlatRow[] = [];
+  for (const s of steps) {
+    if (s.name) {
+      rows.push({ kind: 'header', step: s });
+      if (!folded.has(s.name)) {
+        for (const line of s.lines.slice(1)) rows.push({ kind: 'line', line });
+      }
+    } else {
+      for (const line of s.lines) rows.push({ kind: 'line', line });
+    }
+  }
+  return rows;
+}
+
 const tsPrefix = /\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)\S*Z \d\d[OE][ +]?/; // runner timestamp and stream prefix
 const sectionRe = /section_(start|end):(\d+):([A-Za-z0-9_.\-]+)(\[[^\]]*\])?/g;
 const ansiRe = /\x1b\[[0-9;]*[A-Za-z]/g;
