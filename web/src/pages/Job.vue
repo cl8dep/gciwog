@@ -235,7 +235,10 @@ function navMatch(dir: 1 | -1) {
   virtualizer.value.scrollToIndex(searchMatches.value[searchIdx.value], { align: 'center' });
 }
 
-watch(searchMatches, () => { searchIdx.value = 0; });
+watch(searchMatches, (matches) => {
+  searchIdx.value = 0;
+  if (matches.length) virtualizer.value.scrollToIndex(matches[0], { align: 'center' });
+});
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
@@ -310,20 +313,24 @@ const logState = computed(() => {
                 <span class="gl-ml-2 gl-text-subtle">Log timestamps in UTC.</span>
               </div>
               <div class="gl-flex gl-items-center gl-gap-2 gl-flex-wrap">
-                <div class="gl-relative gl-flex gl-items-center">
-                  <input
-                    v-model="searchQuery"
-                    type="text"
-                    placeholder="Search visible log output"
-                    class="gl-form-input form-control"
-                    style="width:200px;padding-right:2.5rem"
-                    @keydown.enter.prevent="navMatch(1)"
-                    @keydown.shift.enter.prevent="navMatch(-1)"
-                  />
-                  <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-8 gl-text-xs gl-text-subtle gl-whitespace-nowrap" style="font-size:10px">
-                    {{ searchIdx + 1 }}/{{ searchMatches.length }}
-                  </span>
-                  <Icon name="search-sm" cls="s16 gl-fill-current gl-absolute gl-right-2 gl-pointer-events-none gl-text-subtle" />
+                <div class="gl-flex gl-items-center">
+                  <div class="gl-relative">
+                    <input
+                      v-model="searchQuery"
+                      type="text"
+                      placeholder="Search visible log output"
+                      class="gl-form-input form-control"
+                      style="width:220px;border-radius:4px 0 0 4px;border-right:0"
+                      @keydown.enter.prevent="navMatch(1)"
+                      @keydown.shift.enter.prevent="navMatch(-1)"
+                    />
+                    <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-2 gl-top-1/2 gl-text-subtle gl-whitespace-nowrap" style="font-size:10px;transform:translateY(-50%)">
+                      {{ searchIdx + 1 }}/{{ searchMatches.length }}
+                    </span>
+                  </div>
+                  <button type="button" title="Search" aria-label="Search" class="btn gl-button btn-default btn-md btn-icon" style="border-radius:0 4px 4px 0" @click="navMatch(1)">
+                    <Icon name="search-sm" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
                 </div>
                 <div class="gl-button-group btn-group" role="group">
                   <button type="button" title="Scroll to previous result" aria-label="Scroll to previous result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
