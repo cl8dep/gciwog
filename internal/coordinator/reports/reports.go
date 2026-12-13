@@ -10,8 +10,10 @@ import (
 )
 
 // Parser parses a report artifact and returns a JSON-serializable value.
+// Name returns the artifact type name as a compile-time constant (safe for use in file paths).
 type Parser interface {
 	Parse(r io.Reader) (any, error)
+	Name() string
 }
 
 // For returns the parser for the given artifact_type, or nil if the type is not a parsed report.
@@ -27,6 +29,8 @@ func For(artifactType string) Parser {
 // --- JUnit ---
 
 type junitParser struct{}
+
+func (junitParser) Name() string { return "junit" }
 
 type JUnitSuite struct {
 	Name     string      `json:"name"`
