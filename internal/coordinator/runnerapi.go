@@ -339,6 +339,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		s.mu.Unlock()
 		log.Printf("job %d (%s) -> runner %d (%s)", j.ID, j.Name, rn.ID, rn.Name)
 		s.report(j, pipeline.Running)
+		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: j.Pipeline.ID, Name: j.Name, Status: pipeline.Running})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(body)
