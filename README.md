@@ -4,6 +4,27 @@
 
 > gciwog is not affiliated with or endorsed by GitLab Inc. "GitLab" is a trademark of GitLab Inc.; it is used here only to say which configuration format and runner gciwog works with.
 
+## Screenshots
+
+<table>
+<tr>
+<td><a href="docs/screenshots/01-pipeline-list.png"><img src="docs/screenshots/01-pipeline-list.png" alt="Pipeline list showing multiple repositories and statuses"></a><br><sub>Pipeline list across multiple repos</sub></td>
+<td><a href="docs/screenshots/02-pipeline-detail-running.png"><img src="docs/screenshots/02-pipeline-detail-running.png" alt="Pipeline graph with parallel matrix jobs"></a><br><sub>Pipeline graph with parallel matrix</sub></td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/07-pipeline-manual-job.png"><img src="docs/screenshots/07-pipeline-manual-job.png" alt="4-stage pipeline DAG with manual deploy job"></a><br><sub>DAG with needs and manual deploy</sub></td>
+<td><a href="docs/screenshots/03-job-log-running.png"><img src="docs/screenshots/03-job-log-running.png" alt="Job log viewer with syntax highlighting"></a><br><sub>Job log viewer</sub></td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/04-jobs-list.png"><img src="docs/screenshots/04-jobs-list.png" alt="Global jobs list with pagination"></a><br><sub>Jobs list with pagination</sub></td>
+<td><a href="docs/screenshots/05-forgejo-commit-status.png"><img src="docs/screenshots/05-forgejo-commit-status.png" alt="Forgejo commit list showing CI status badges from gciwog"></a><br><sub>Commit statuses reported to Forgejo</sub></td>
+</tr>
+<tr>
+<td><a href="docs/screenshots/06-runners.png"><img src="docs/screenshots/06-runners.png" alt="Runners admin page"></a><br><sub>Runner management</sub></td>
+<td><a href="docs/screenshots/08-job-log-large.png"><img src="docs/screenshots/08-job-log-large.png" alt="Large job log with virtual scroll"></a><br><sub>Large log with virtual scroll</sub></td>
+</tr>
+</table>
+
 ## Motivation
 
 GitLab CI is one of the most capable CI systems around: stages and DAGs with `needs`, `rules`, `include` and `extends`, child and multi-project pipelines, parallel matrices, artifacts and caches, all in one readable file, executed by a runner you can put on any machine. But it comes attached to GitLab. To use it, your code has to live on GitLab or be mirrored there.
