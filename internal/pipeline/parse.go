@@ -42,7 +42,7 @@ var (
 	topKeys = []string{"stages", "variables", "workflow", "default", "image", "services", "cache", "before_script", "after_script"}
 	jobKeys = []string{"stage", "image", "services", "before_script", "script", "after_script", "variables", "tags",
 		"rules", "only", "except", "when", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
-		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release"}
+		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group"}
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
 	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
@@ -242,6 +242,7 @@ type ciJob struct {
 	Retry         any            `yaml:"retry"`
 	Interruptible bool           `yaml:"interruptible"`
 	Release       any            `yaml:"release"`
+	ResourceGroup string         `yaml:"resource_group"`
 }
 
 // autoCancel reads workflow:auto_cancel (or a workflow rule's) over what ac already holds.
@@ -508,6 +509,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 		return nil, fmt.Errorf("artifacts: %w", err)
 	}
 	j.Spec.Interruptible = c.Interruptible
+	j.Spec.ResourceGroup = c.ResourceGroup
 	if c.Timeout != "" {
 		if j.Spec.Timeout, err = Seconds(c.Timeout); err != nil {
 			return nil, fmt.Errorf("timeout: %w", err)

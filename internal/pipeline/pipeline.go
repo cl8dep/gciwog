@@ -95,6 +95,7 @@ type Spec struct {
 	Trigger        *Trigger         `json:"trigger,omitempty"`
 	Interruptible  bool             `json:"interruptible,omitempty"`
 	Release        *forge.Release   `json:"release,omitempty"`
+	ResourceGroup  string           `json:"resource_group,omitempty"`
 }
 
 // Apply sets the pipeline's jobs and workflow settings from c.
