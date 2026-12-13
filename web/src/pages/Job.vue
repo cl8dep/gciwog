@@ -34,7 +34,9 @@ let initialized = false;
 const folded = reactive(new Set<string>());
 const flatRows = computed(() => flattenSteps(parseSteps(win.value), folded));
 
-// Virtual scroller
+// Virtual scroller — call getTotalSize() and getVirtualItems() directly in the template (not via
+// computed refs), because the library calls forceUpdate() internally to trigger re-renders;
+// computed wrappers cache the initial stale value and never see those updates.
 const box = ref<HTMLElement | null>(null);
 const virtualizer = useVirtualizer(computed(() => ({
   count: flatRows.value.length,
@@ -42,8 +44,6 @@ const virtualizer = useVirtualizer(computed(() => ({
   estimateSize: () => 20,
   overscan: 30,
 })));
-const virtualItems = computed(() => virtualizer.value.getVirtualItems());
-const totalHeight = computed(() => virtualizer.value.getTotalSize());
 
 const atBottom = () => !!box.value && box.value.scrollHeight - box.value.scrollTop - box.value.clientHeight < 24;
 
@@ -79,9 +79,9 @@ async function loadBefore() {
       hasAfter.value = winEnd < totalSize;
     }
     await nextTick();
-    // Maintain scroll position after prepending rows above the viewport
+    // Maintain scroll position after prepending rows above the viewport (20px estimate per row)
     const added = flatRows.value.length - prevLen;
-    if (box.value && added > 0) virtualizer.value.scrollToOffset(box.value.scrollTop + added * 20);
+    if (box.value && added > 0) box.value.scrollTop += added * 20;
   } finally {
     loading = false;
   }
@@ -255,30 +255,34 @@ const logState = computed(() => {
                   <a class="gl-link" role="button" style="cursor:pointer" @click.prevent="loadBefore">Load more</a>
                 </span>
               </div>
-              <!-- Virtual scroll: spacer sets total height; only visible rows are rendered. -->
-              <div :style="{ height: `${totalHeight}px`, position: 'relative' }">
-                <div :style="{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${virtualItems[0]?.start ?? 0}px)` }">
-                  <template v-for="item in virtualItems" :key="String(item.key)">
-                    <div :data-index="item.index" :ref="(el) => virtualizer.measureElement(el as Element)">
-                      <template v-if="flatRows[item.index]?.kind === 'header'">
-                        <div :class="['js-log-line job-log-line-header job-log-line', { closed: folded.has(rowStep(flatRows[item.index]).name) }]" role="button" @click="toggle(rowStep(flatRows[item.index]).name)">
-                          <Icon :name="folded.has(rowStep(flatRows[item.index]).name) ? 'chevron-lg-right' : 'chevron-lg-down'" cls="s16 gl-fill-current arrow gl-absolute gl-top-2" />
-                          <template v-if="rowStep(flatRows[item.index]).lines.length">
-                            <a class="job-log-line-number" :id="`L${rowStep(flatRows[item.index]).lines[0].n}`" :href="`#L${rowStep(flatRows[item.index]).lines[0].n}`" @click.stop>{{ rowStep(flatRows[item.index]).lines[0].n }}</a>
-                            <span v-if="rowStep(flatRows[item.index]).lines[0].time" class="job-log-time">{{ rowStep(flatRows[item.index]).lines[0].time }}</span>
-                            <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowStep(flatRows[item.index]).lines[0].text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
-                          </template>
-                          <span v-else class="job-log-line-content">{{ rowStep(flatRows[item.index]).name }}</span>
-                          <span v-if="rowStep(flatRows[item.index]).start && rowStep(flatRows[item.index]).end" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">{{ clock(rowStep(flatRows[item.index]).end - rowStep(flatRows[item.index]).start) }}</span></span>
-                        </div>
+              <!-- Virtual scroll: spacer div sets total scrollable height; each visible row is
+                   absolutely positioned. Call getTotalSize()/getVirtualItems() directly —
+                   NOT via computed refs — so forceUpdate() triggers fresh values on re-render. -->
+              <div :style="{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }">
+                <div
+                  v-for="item in virtualizer.getVirtualItems()"
+                  :key="String(item.key)"
+                  :data-index="item.index"
+                  :ref="(el) => virtualizer.measureElement(el as Element)"
+                  :style="{ position: 'absolute', top: 0, left: 0, width: '100%', transform: `translateY(${item.start}px)` }"
+                >
+                  <template v-if="flatRows[item.index]?.kind === 'header'">
+                    <div :class="['js-log-line job-log-line-header job-log-line', { closed: folded.has(rowStep(flatRows[item.index]).name) }]" role="button" @click="toggle(rowStep(flatRows[item.index]).name)">
+                      <Icon :name="folded.has(rowStep(flatRows[item.index]).name) ? 'chevron-lg-right' : 'chevron-lg-down'" cls="s16 gl-fill-current arrow gl-absolute gl-top-2" />
+                      <template v-if="rowStep(flatRows[item.index]).lines.length">
+                        <a class="job-log-line-number" :id="`L${rowStep(flatRows[item.index]).lines[0].n}`" :href="`#L${rowStep(flatRows[item.index]).lines[0].n}`" @click.stop>{{ rowStep(flatRows[item.index]).lines[0].n }}</a>
+                        <span v-if="rowStep(flatRows[item.index]).lines[0].time" class="job-log-time">{{ rowStep(flatRows[item.index]).lines[0].time }}</span>
+                        <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowStep(flatRows[item.index]).lines[0].text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
                       </template>
-                      <template v-else-if="flatRows[item.index]?.kind === 'line'">
-                        <div class="js-log-line job-log-line">
-                          <a class="job-log-line-number" :id="`L${rowLine(flatRows[item.index]).n}`" :href="`#L${rowLine(flatRows[item.index]).n}`">{{ rowLine(flatRows[item.index]).n }}</a>
-                          <span v-if="rowLine(flatRows[item.index]).time" class="job-log-time">{{ rowLine(flatRows[item.index]).time }}</span>
-                          <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowLine(flatRows[item.index]).text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
-                        </div>
-                      </template>
+                      <span v-else class="job-log-line-content">{{ rowStep(flatRows[item.index]).name }}</span>
+                      <span v-if="rowStep(flatRows[item.index]).start && rowStep(flatRows[item.index]).end" class="gl-badge badge badge-pill badge-neutral"><span class="gl-badge-content">{{ clock(rowStep(flatRows[item.index]).end - rowStep(flatRows[item.index]).start) }}</span></span>
+                    </div>
+                  </template>
+                  <template v-else-if="flatRows[item.index]?.kind === 'line'">
+                    <div class="js-log-line job-log-line">
+                      <a class="job-log-line-number" :id="`L${rowLine(flatRows[item.index]).n}`" :href="`#L${rowLine(flatRows[item.index]).n}`">{{ rowLine(flatRows[item.index]).n }}</a>
+                      <span v-if="rowLine(flatRows[item.index]).time" class="job-log-time">{{ rowLine(flatRows[item.index]).time }}</span>
+                      <span class="job-log-line-content"><span v-for="(seg, k) in ansi(rowLine(flatRows[item.index]).text)" :key="k" :class="seg.cls">{{ seg.text }}</span></span>
                     </div>
                   </template>
                 </div>
