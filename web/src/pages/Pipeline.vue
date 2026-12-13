@@ -9,6 +9,7 @@ import JobTable from '../components/JobTable.vue';
 import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
+import { TerraformPlanViewer } from '../components/TerraformPlan/index';
 import { active, ago, clock, forgeIcon, label, long, stamp } from '../format.ts';
 import { usePoll } from '../poll.ts';
 
@@ -20,6 +21,8 @@ const rows = computed(() => p.value?.jobs.map((job) => ({ job, pipeline: p.value
 
 // junit: keyed by job ID string as returned by the API
 const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
+
+const terraformReport = ref<Record<string, unknown> | null>(null);
 
 // Aggregate per-job stats for the Jobs table
 const junitByJob = computed(() => {
@@ -48,6 +51,7 @@ const junitSummary = computed(() => {
 const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
+  if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
   return t;
 });
 
@@ -87,6 +91,12 @@ watch(() => p.value?.id, async (pid) => {
     junitReports.value = data;
   } catch {
     junitReports.value = {};
+  }
+  try {
+    const data = await get<Record<string, unknown>>(`/pipelines/${pid}/report/terraform`);
+    terraformReport.value = data;
+  } catch {
+    // no terraform report for this pipeline
   }
 });
 
@@ -248,6 +258,10 @@ async function act(path: string) {
               </tbody>
             </table>
           </template>
+        </div>
+
+        <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">
+          <TerraformPlanViewer :plan="terraformReport" />
         </div>
 
         <div
