@@ -17,8 +17,11 @@ const j = ref<JobDetail>();
 const failed = ref('');
 
 // The log is read in parts from where the last read ended, so a running job only fetches what is new.
+const LOG_CAP = 2 * 1024 * 1024; // cap DOM to 2 MB; older content is discarded
 const log = ref('');
 let logEnd = 0;
+let logStart = 0; // byte offset where log.value starts (> 0 when truncated)
+const truncated = computed(() => logStart > 0);
 const steps = computed(() => parseSteps(log.value));
 const folded = reactive(new Set<string>());
 const box = ref<HTMLElement>();
@@ -45,6 +48,11 @@ const { run, error } = usePoll(async () => {
     j.value = data;
     log.value += more.text;
     logEnd = more.next;
+    if (log.value.length > LOG_CAP) {
+      const trim = log.value.length - LOG_CAP;
+      log.value = log.value.slice(trim);
+      logStart += trim;
+    }
     // A running job opens at the tail of its log, like GitLab, and follows it while scrolled to the bottom.
     if (more.text && (follow || (first && data.status === 'running'))) nextTick(() => box.value?.scrollTo({ top: box.value.scrollHeight }));
     first = false;
@@ -73,7 +81,7 @@ const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'arch
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
-  if (steps.value.length) return 'Showing the full log';
+  if (steps.value.length) return truncated.value ? 'Showing the last part of the log' : 'Showing the full log';
   if (s === 'pending') return 'This job is waiting for a runner';
   if (s === 'skipped' || s === 'manual') return 'This job did not run';
   return 'Waiting for log output';
@@ -157,6 +165,9 @@ const logState = computed(() => {
             <code ref="box" class="job-log gl-block">
               <div v-if="j.log_expired" class="js-log-line job-log-line">
                 <span class="job-log-line-content"><span class="term-fg-l-black">This job's log has expired and was deleted by the log retention policy.</span></span>
+              </div>
+              <div v-if="truncated" class="js-log-line job-log-line">
+                <span class="job-log-line-content"><span class="term-fg-l-black">Earlier output not shown (log exceeds 2 MB).</span></span>
               </div>
               <template v-for="(s, i) in steps" :key="i">
                 <div v-if="s.name" :class="['js-log-line job-log-line-header job-log-line', { closed: folded.has(s.name) }]" role="button" @click="toggle(s.name)">
