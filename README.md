@@ -8,9 +8,9 @@
 
 GitLab CI is one of the most capable CI systems around: stages and DAGs with `needs`, `rules`, `include` and `extends`, child and multi-project pipelines, parallel matrices, artifacts and caches, all in one readable file, executed by a runner you can put on any machine. But it comes attached to GitLab. To use it, your code has to live on GitLab or be mirrored there.
 
-Many teams keep their code on GitHub for other reasons, and their CI options there look different: GitHub Actions has its own syntax, its own runner and its own pricing. Moving a GitLab CI setup over means rewriting every pipeline, and people who know GitLab CI lose what they know.
+gciwog keeps the part of GitLab you wanted, the CI, and drops the rest. Your `.gitlab-ci.yml` stays as it is, your runners stay `gitlab-runner`, and your code stays where it is — on GitHub, Forgejo, Gogs, or Bitbucket Cloud.
 
-gciwog keeps the part of GitLab you wanted, the CI, and drops the rest. Your `.gitlab-ci.yml` stays as it is, your runners stay `gitlab-runner`, and your code stays where it is.
+See [Why gciwog exists](https://github.com/cl8dep/gciwog/wiki/Why-gciwog) in the wiki for the full story.
 
 ## What it is
 
@@ -34,16 +34,6 @@ A single Go binary that:
 | <img src="https://bitbucket.org/favicon.ico" width="16" alt=""> **Bitbucket Cloud** | ✅ Supported |
 
 > The logos and names GitHub, Forgejo, Gitea, Gogs, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
-
-### Gitea note
-
-Gitea v28+ blocks webhook deliveries to private IPs by default. If gciwg runs on the same machine or a private network, start Gitea with:
-
-```
-GITEA__security__ALLOWED_HOST_LIST=<gciwg-host-ip>
-```
-
-Or set `GITEA__webhook__EGRESS_MODE=lax` to allow all hosts (development only).
 
 ## What it solves
 
@@ -78,39 +68,7 @@ The [installation guide](https://github.com/cl8dep/gciwog/wiki/Installation) cov
 
 ## Getting started
 
-You need the gciwog binary and Docker (for the runner).
-
-### 1. Try it without a forge
-
-This builds one commit of a public repository with the [example pipeline](examples/.gitlab-ci.yml), all on your machine:
-
-```sh
-./bin/gciwog \
-  -ci examples/.gitlab-ci.yml \
-  -repo https://github.com/octocat/Hello-World.git -ref master \
-  -sha 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d
-```
-
-Open http://localhost:8080. The pipeline waits for a runner.
-
-### 2. Add a runner
-
-In the UI, go to **Admin → Runners → New runner**, create one and copy the `glrt-` token it shows. Then register and start `gitlab-runner` with Docker:
-
-```sh
-docker volume create gciwog-runner
-docker run --rm -v gciwog-runner:/etc/gitlab-runner gitlab/gitlab-runner:v19.6.2 \
-  register --non-interactive --url http://host.docker.internal:8080 --token glrt-... \
-  --executor docker --docker-image alpine:latest --name local
-docker run -d --name gciwog-runner -v gciwog-runner:/etc/gitlab-runner \
-  -v /var/run/docker.sock:/var/run/docker.sock gitlab/gitlab-runner:v19.6.2
-```
-
-The runner picks up the job; follow it in the UI.
-
-### 3. Connect GitHub
-
-To run pipelines on every push and pull request, create a GitHub App and start gciwog, or its Docker image, with its credentials. The [installation guide](https://github.com/cl8dep/gciwog/wiki/Installation) walks through it, and [configuration](https://github.com/cl8dep/gciwog/wiki/Configuration) lists every setting.
+See the **[Installation guide](https://github.com/cl8dep/gciwog/wiki/Installation)** in the wiki. It covers the binary and Docker image, runner setup, and connecting each supported forge. The **[Configuration reference](https://github.com/cl8dep/gciwog/wiki/Configuration)** lists every environment variable and setting.
 
 ## Documentation
 
