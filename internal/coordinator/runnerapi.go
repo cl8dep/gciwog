@@ -380,6 +380,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			return
 		}
 		j.Trace = append(j.Trace, buf...)
+		s.bcast.notify(j.ID)
 		w.Header().Set("Range", fmt.Sprintf("0-%d", len(j.Trace)))
 		w.WriteHeader(http.StatusAccepted)
 	})

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { get, post, type JobDetail, type Trace } from '../api.ts';
@@ -137,6 +137,63 @@ const { run, error } = usePoll(async () => {
     return active(data.status) || (!!data.downstream && active(data.downstream.status));
   };
 });
+
+// SSE log streaming: used for running jobs instead of polling for new log data.
+let es: EventSource | null = null;
+
+function startSSE() {
+  if (es) return;
+  if (typeof EventSource === 'undefined') return; // fallback: polling handles it
+  const src = new EventSource(`/api/v1/jobs/${id}/trace/stream`);
+  es = src;
+
+  src.onmessage = (ev) => {
+    try {
+      const { offset, chunk } = JSON.parse(ev.data) as { offset: number; chunk: string };
+      const bytes = atob(chunk);
+      // Only append if this chunk follows our current window end (guard against overlap).
+      if (offset <= winEnd) {
+        const overlap = winEnd - offset;
+        const content = bytes.slice(overlap);
+        if (content) {
+          const follow = atBottom();
+          appendContent(content, offset + bytes.length, totalSize || offset + bytes.length);
+          if (follow) nextTick(() => box.value?.scrollTo({ top: box.value!.scrollHeight }));
+        }
+      }
+    } catch { /* ignore malformed event */ }
+  };
+
+  src.addEventListener('done', () => {
+    src.close();
+    es = null;
+    // Final fetch to sync job status and ensure log is complete.
+    run();
+  });
+
+  src.onerror = () => {
+    src.close();
+    es = null;
+    // SSE failed: fall back to polling.
+    run();
+  };
+}
+
+onUnmounted(() => {
+  es?.close();
+  es = null;
+});
+
+// Watch job status: open SSE when active, close when done.
+watch(() => j.value?.status, (status) => {
+  if (status && active(status)) {
+    startSSE();
+  } else if (es) {
+    es.close();
+    es = null;
+  }
+});
+
 run();
 
 async function act(action: string) {

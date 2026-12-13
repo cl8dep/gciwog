@@ -2,6 +2,8 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -27,6 +29,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 	g.GET("/jobs/:id/trace", s.getTrace)
 	g.GET("/jobs/:id/trace/raw", s.getRawTrace)
 	g.GET("/jobs/:id/trace/failures", s.getTraceFailures)
+	g.GET("/jobs/:id/trace/stream", s.streamTrace)
 	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
 	g.GET("/jobs/:id/report/:type", s.getReport)
 	g.POST("/jobs/:id/play", s.playJob)
@@ -315,6 +318,104 @@ func (s *server) getReport(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json", data)
+}
+
+// streamTrace streams a job's log as Server-Sent Events.
+// Each event carries {"offset":<int>,"chunk":"<base64>"}.
+// A final "done" event signals the job has ended.
+func (s *server) streamTrace(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		fail(c, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	c.Writer.WriteHeader(http.StatusOK)
+
+	// sseChunk encodes one chunk as a data event.
+	sseChunk := func(offset int, data []byte) {
+		b, _ := json.Marshal(map[string]any{"offset": offset, "chunk": base64.StdEncoding.EncodeToString(data)})
+		fmt.Fprintf(c.Writer, "data: %s\n\n", b)
+		flusher.Flush()
+	}
+	sseDone := func() {
+		fmt.Fprintf(c.Writer, "event: done\ndata: {}\n\n")
+		flusher.Flush()
+	}
+
+	// If the job is already finished, stream existing log and return.
+	if !pipeline.Active(j.State) {
+		pos := 0
+		for {
+			data, start, size, err := s.store.Trace(j.ID, pos, traceLimit)
+			if err != nil || len(data) == 0 {
+				break
+			}
+			sseChunk(start, data)
+			pos = start + len(data)
+			if pos >= size {
+				break
+			}
+		}
+		sseDone()
+		return
+	}
+
+	// Subscribe before reading existing data to avoid missing new chunks.
+	notify, cancel := s.ctl.SubscribeTrace(jid)
+	defer cancel()
+
+	// Stream all existing log data.
+	pos := 0
+	for {
+		data, start, size, err := s.store.Trace(j.ID, pos, traceLimit)
+		if err != nil || len(data) == 0 {
+			break
+		}
+		sseChunk(start, data)
+		pos = start + len(data)
+		if pos >= size {
+			break
+		}
+	}
+
+	ctx := c.Request.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-notify:
+			if !ok {
+				// Job ended: stream any remaining data then send done.
+				data, start, _, err := s.store.Trace(j.ID, pos, traceLimit)
+				if err == nil && len(data) > 0 {
+					sseChunk(start, data)
+				}
+				sseDone()
+				return
+			}
+			// New data: fetch from last known position.
+			data, start, size, err := s.store.Trace(j.ID, pos, traceLimit)
+			if err == nil && len(data) > 0 {
+				sseChunk(start, data)
+				pos = start + len(data)
+				_ = size
+			}
+		}
+	}
 }
 
 // act runs a job action, which needs write access to the job's repository.

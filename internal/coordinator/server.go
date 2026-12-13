@@ -48,6 +48,62 @@ type Server struct {
 	lastPipelineID int64
 	lastJobID      int64
 	runners        map[string]*store.Runner // by token hash
+
+	bcast logBroadcaster
+}
+
+// logBroadcaster fans out per-job log notifications to SSE subscribers.
+// Its own mutex is always taken after the main server mutex when both are needed.
+type logBroadcaster struct {
+	mu   sync.Mutex
+	subs map[int64][]chan struct{}
+}
+
+func (b *logBroadcaster) subscribe(jobID int64) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	b.mu.Lock()
+	if b.subs == nil {
+		b.subs = make(map[int64][]chan struct{})
+	}
+	b.subs[jobID] = append(b.subs[jobID], ch)
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		list := b.subs[jobID]
+		for i, c := range list {
+			if c == ch {
+				b.subs[jobID] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		b.mu.Unlock()
+	}
+}
+
+// notify signals all SSE subscribers for jobID that new data is available.
+// Safe to call with the main mutex held.
+func (b *logBroadcaster) notify(jobID int64) {
+	b.mu.Lock()
+	list := b.subs[jobID]
+	b.mu.Unlock()
+	for _, ch := range list {
+		select {
+		case ch <- struct{}{}:
+		default: // subscriber already has a pending notification
+		}
+	}
+}
+
+// close signals all SSE subscribers for jobID that the job is done and cleans up.
+// Safe to call with the main mutex held.
+func (b *logBroadcaster) close(jobID int64) {
+	b.mu.Lock()
+	list := b.subs[jobID]
+	delete(b.subs, jobID)
+	b.mu.Unlock()
+	for _, ch := range list {
+		close(ch)
+	}
 }
 
 // New creates a coordinator and loads the pipelines saved in the store.
@@ -373,6 +429,7 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	j.State, j.Finished = state, time.Now()
 	j.FailureReason, j.ExitCode = reason, exitCode
 	s.save(j)
+	s.bcast.close(j.ID)
 	out := []change{{j, state}}
 	retried := false
 	if state == pipeline.Failed && autoRetry(j) {
@@ -471,6 +528,12 @@ func (s *Server) ReadRunners(fn func([]*store.Runner)) {
 	}
 	slices.SortFunc(rs, func(a, b *store.Runner) int { return int(a.ID - b.ID) })
 	fn(rs)
+}
+
+// SubscribeTrace returns a channel that is signaled when new log data arrives for jobID
+// and closed when the job ends. The caller must invoke the returned cancel func when done.
+func (s *Server) SubscribeTrace(jobID int64) (<-chan struct{}, func()) {
+	return s.bcast.subscribe(jobID)
 }
 
 // PublicURL is where runners and browsers reach this server.
