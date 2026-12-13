@@ -19,6 +19,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 	g.GET("/jobs", s.listJobs)
 	g.GET("/jobs/:id", s.getJob)
 	g.GET("/jobs/:id/trace", s.getTrace)
+	g.GET("/jobs/:id/trace/raw", s.getRawTrace)
 	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
 	g.GET("/jobs/:id/report/:type", s.getReport)
 	g.POST("/jobs/:id/play", s.playJob)
@@ -165,6 +166,26 @@ func (s *server) getTrace(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, Trace{Offset: start, Size: size, Next: start + len(data), Content: string(data), Complete: !pipeline.Active(j.State)})
+}
+
+// getRawTrace serves the full job log as plain text (raw terminal output).
+func (s *server) getRawTrace(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	const rawLimit = 50 << 20 // 50 MiB cap for raw view
+	data, _, _, err := s.store.Trace(j.ID, 0, rawLimit)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
 }
 
 // getArtifact godoc

@@ -164,6 +164,19 @@ const searchQuery = ref('');
 const searchIdx = ref(0);
 const wrapLines = ref(false);
 const fullscreen = ref(false);
+const logContainer = ref<HTMLElement | null>(null);
+
+async function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    await logContainer.value?.requestFullscreen();
+  } else {
+    await document.exitFullscreen();
+  }
+}
+
+document.addEventListener('fullscreenchange', () => {
+  fullscreen.value = !!document.fullscreenElement;
+});
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[^m]*m/g, '');
 
@@ -250,7 +263,7 @@ const logState = computed(() => {
             <p class="gl-mt-4 gl-mb-0 gl-text-subtle">{{ j.allow_failure ? 'This job is optional: the pipeline passes without it.' : 'The jobs after it wait until it runs.' }}</p>
             <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job</span></button>
           </section>
-          <div :class="['build-log-container gl-relative', fullscreen ? 'build-log-fullscreen' : '']">
+          <div ref="logContainer" :class="['build-log-container gl-relative', fullscreen ? 'build-log-fullscreen' : '']">
             <div class="top-bar js-job-log-top-bar gl-flex gl-flex-wrap gl-items-center gl-justify-between gl-gap-3">
               <div class="gl-truncate">
                 <span>{{ logState }}</span>
@@ -273,18 +286,18 @@ const logState = computed(() => {
                   <Icon name="search-sm" cls="s16 gl-fill-current gl-absolute gl-right-3 gl-pointer-events-none gl-text-subtle" />
                 </div>
                 <div class="gl-button-group btn-group" role="group">
-                  <button type="button" title="Previous match" aria-label="Previous match" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
-                    <Icon name="arrow-up" cls="s16 gl-fill-current gl-button-icon" />
+                  <button type="button" title="Scroll to previous result" aria-label="Scroll to previous result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
+                    <Icon name="chevron-up" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" title="Next match" aria-label="Next match" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(1)">
-                    <Icon name="arrow-down" cls="s16 gl-fill-current gl-button-icon" />
+                  <button type="button" title="Scroll to next result" aria-label="Scroll to next result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(1)">
+                    <Icon name="chevron-down" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                 </div>
                 <div class="gl-button-group btn-group" role="group">
-                  <a :href="`/api/v1/jobs/${id}/trace`" target="_blank" title="Show raw log" aria-label="Show raw log" class="btn gl-button btn-default btn-md btn-icon">
-                    <Icon name="log" cls="s16 gl-fill-current gl-button-icon" />
+                  <a :href="`/api/v1/jobs/${id}/trace/raw`" target="_blank" title="Show complete raw" aria-label="Show complete raw" class="btn gl-button btn-default btn-md btn-icon">
+                    <Icon name="doc-code" cls="s16 gl-fill-current gl-button-icon" />
                   </a>
-                  <button type="button" :title="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :class="['btn gl-button btn-default btn-md btn-icon', wrapLines ? 'active' : '']" @click="wrapLines = !wrapLines">
+                  <button type="button" :title="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :aria-label="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :class="['btn gl-button btn-default btn-md btn-icon', wrapLines ? 'active' : '']" @click="wrapLines = !wrapLines">
                     <Icon :name="wrapLines ? 'soft-unwrap' : 'soft-wrap'" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                   <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
@@ -293,8 +306,8 @@ const logState = computed(() => {
                   <button type="button" title="Scroll to bottom" aria-label="Scroll to bottom" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: box.scrollHeight, behavior: 'smooth' })">
                     <Icon name="scroll_down" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" :title="fullscreen ? 'Exit fullscreen' : 'Fullscreen'" :class="['btn gl-button btn-default btn-md btn-icon', fullscreen ? 'active' : '']" @click="fullscreen = !fullscreen">
-                    <Icon :name="fullscreen ? 'collapse' : 'expand'" cls="s16 gl-fill-current gl-button-icon" />
+                  <button type="button" :title="fullscreen ? 'Exit full screen' : 'Show full screen'" :aria-label="fullscreen ? 'Exit full screen' : 'Show full screen'" :class="['btn gl-button btn-default btn-md btn-icon', fullscreen ? 'active' : '']" @click="toggleFullscreen">
+                    <Icon :name="fullscreen ? 'minimize' : 'maximize'" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                 </div>
               </div>

@@ -2,5 +2,6 @@
 .brand-logo .product-logo { width: 24px; height: 24px; }
 .build-page .job-log { max-height: calc(100vh - 280px); overflow: auto; }
 .job-log-wrap { white-space: pre-wrap !important; }
-.build-log-fullscreen { position: fixed; inset: 0; z-index: 200; display: flex; flex-direction: column; background: #fff; }
-.build-log-fullscreen .job-log { max-height: none; flex: 1; }
+.build-log-container:fullscreen { display: flex; flex-direction: column; background: #fff; padding: 1rem; }
+.build-log-container:fullscreen .top-bar { flex-shrink: 0; }
+.build-log-container:fullscreen .job-log { max-height: none !important; flex: 1; min-height: 0; overflow: auto; }
