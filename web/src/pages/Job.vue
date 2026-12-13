@@ -162,7 +162,6 @@ const rowLine = (r: FlatRow) => (r as Extract<FlatRow, { kind: 'line' }>).line;
 // Log toolbar: search, wrap, fullscreen
 const searchQuery = ref('');
 const searchIdx = ref(0);
-const wrapLines = ref(false);
 const fullscreen = ref(false);
 const logContainer = ref<HTMLElement | null>(null);
 
@@ -347,9 +346,6 @@ const logState = computed(() => {
                   <button type="button" title="Scroll to next failure" aria-label="Scroll to next failure" class="btn gl-button btn-default btn-md btn-icon" :disabled="!failureOffsets.length" @click="navFailure">
                     <Icon name="soft-wrap" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
-                  <button type="button" :title="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :aria-label="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :class="['btn gl-button btn-default btn-md btn-icon', wrapLines ? 'active' : '']" @click="wrapLines = !wrapLines">
-                    <Icon :name="wrapLines ? 'list-bulleted' : 'list-bulleted'" cls="s16 gl-fill-current gl-button-icon" />
-                  </button>
                   <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
                     <Icon name="scroll_up" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
@@ -362,7 +358,7 @@ const logState = computed(() => {
                 </div>
               </div>
             </div>
-            <code ref="box" :class="['job-log gl-block', wrapLines ? 'job-log-wrap' : '']" @scroll="onScroll">
+            <code ref="box" class="job-log gl-block" @scroll="onScroll">
               <div v-if="j.log_expired" class="js-log-line job-log-line">
                 <span class="job-log-line-content"><span class="term-fg-l-black">This job's log has expired and was deleted by the log retention policy.</span></span>
               </div>
