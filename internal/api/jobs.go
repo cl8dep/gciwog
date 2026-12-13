@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
+	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +15,9 @@ import (
 	"gciwog/internal/store"
 )
 
+// ansiRed matches ANSI escape codes that set foreground color to red (31) or bright red (91).
+var ansiRed = regexp.MustCompile(`\x1b\[(?:\d+;)*(?:31|91)m`)
+
 // traceLimit bounds one read of a log, so a huge log is fetched in parts.
 const traceLimit = 1 << 20
 
@@ -19,7 +25,10 @@ func (s *server) jobRoutes(g gin.IRouter) {
 	g.GET("/jobs", s.listJobs)
 	g.GET("/jobs/:id", s.getJob)
 	g.GET("/jobs/:id/trace", s.getTrace)
+	g.GET("/jobs/:id/trace/raw", s.getRawTrace)
+	g.GET("/jobs/:id/trace/failures", s.getTraceFailures)
 	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
+	g.GET("/jobs/:id/report/:type", s.getReport)
 	g.POST("/jobs/:id/play", s.playJob)
 	g.POST("/jobs/:id/retry", s.retryJob)
 	g.POST("/jobs/:id/cancel", s.cancelJob)
@@ -166,6 +175,72 @@ func (s *server) getTrace(c *gin.Context) {
 	c.JSON(http.StatusOK, Trace{Offset: start, Size: size, Next: start + len(data), Content: string(data), Complete: !pipeline.Active(j.State)})
 }
 
+// getRawTrace serves the full job log as plain text (raw terminal output).
+func (s *server) getRawTrace(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	const rawLimit = 50 << 20 // 50 MiB hard cap
+	const downloadThreshold = 20 << 20
+	data, _, size, err := s.store.Trace(j.ID, 0, rawLimit)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if size > downloadThreshold {
+		c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="job-%d.log"`, j.ID))
+	}
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+}
+
+// getTraceFailures scans the full log and returns byte offsets of lines containing
+// red ANSI sequences (failed steps). The client uses these to navigate failures
+// even when the log window has not loaded those chunks yet.
+func (s *server) getTraceFailures(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	var offsets []int
+	pos := 0
+	for {
+		data, start, size, err := s.store.Trace(j.ID, pos, traceLimit)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if len(data) == 0 {
+			break
+		}
+		linePos := start
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			if ansiRed.Match(line) {
+				offsets = append(offsets, linePos)
+			}
+			linePos += len(line) + 1
+		}
+		pos = start + len(data)
+		if pos >= size {
+			break
+		}
+	}
+	if offsets == nil {
+		offsets = []int{}
+	}
+	c.JSON(http.StatusOK, offsets)
+}
+
 // getArtifact godoc
 // @Summary Download a job's artifact
 // @Tags    jobs
@@ -219,6 +294,28 @@ func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
 // @Failure 409 {object} Error "The job is not running"
 // @Router  /jobs/{id}/cancel [post]
 func (s *server) cancelJob(c *gin.Context) { s.act(c, s.ctl.Cancel) }
+
+func (s *server) getReport(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.job(c, jid, forge.Read); err != nil {
+		respond(c, err)
+		return
+	}
+	typ := c.Param("type")
+	data, err := s.store.Report(jid, typ)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	if data == nil {
+		respond(c, errNotFound)
+		return
+	}
+	c.Data(http.StatusOK, "application/json", data)
+}
 
 // act runs a job action, which needs write access to the job's repository.
 func (s *server) act(c *gin.Context, do func(int64) error) {

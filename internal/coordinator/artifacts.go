@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"gciwog/internal/coordinator/reports"
 	"gciwog/internal/pipeline"
 	"github.com/gin-gonic/gin"
 )
@@ -114,9 +115,29 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 			}
 		}
 		j.Artifacts = kept
+		jobID := j.ID
 		s.save(j)
 		s.mu.Unlock()
-		log.Printf("job %d (%s): artifact %s %s, %d bytes", j.ID, j.Name, a.Type, a.Filename, a.Size)
+		log.Printf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size)
+
+		if p := reports.For(a.Type); p != nil {
+			go func() {
+				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), p.Name()))
+				if err != nil {
+					log.Printf("job %d: open report %s: %v", jobID, a.Type, err)
+					return
+				}
+				defer f.Close()
+				data, err := p.Parse(f)
+				if err != nil {
+					log.Printf("job %d: parse report %s: %v", jobID, a.Type, err)
+					return
+				}
+				if err := s.store.InsertReport(jobID, a.Type, data); err != nil {
+					log.Printf("job %d: save report %s: %v", jobID, a.Type, err)
+				}
+			}()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		io.WriteString(w, "{}")

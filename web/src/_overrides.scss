@@ -1,3 +1,35 @@
+// GitLab-style tooltip
+.gl-tooltip {
+  position: absolute;
+  z-index: 9999;
+  transform: translateX(-50%);
+  background: #1f1e24;
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  &::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 5px solid transparent;
+    border-top-color: #1f1e24;
+  }
+}
+
+// Search match highlight (matches GitLab's term-match style)
+.term-match { background: #ffd700; color: #000 !important; border-radius: 2px; }
+.term-match-current { background: #fd7e14 !important; color: #000 !important; }
+
 // The few differences from GitLab: product branding, and the job log scrolls in its own box.
 .brand-logo .product-logo { width: 24px; height: 24px; }
 .build-page .job-log { max-height: calc(100vh - 280px); overflow: auto; }
+.job-log-wrap { white-space: pre-wrap !important; }
+.build-log-container:fullscreen { display: flex; flex-direction: column; background: #fff; padding: 1rem; }
+.build-log-container:fullscreen .top-bar { flex-shrink: 0; }
+.build-log-container:fullscreen .job-log { max-height: none !important; flex: 1; min-height: 0; overflow: auto; }

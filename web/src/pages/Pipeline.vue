@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { get, post, type PipelineDetail } from '../api.ts';
+import { get, post, type JUnitCase, type JUnitSuite, type PipelineDetail } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -18,6 +18,58 @@ const p = ref<PipelineDetail>();
 const failed = ref('');
 const rows = computed(() => p.value?.jobs.map((job) => ({ job, pipeline: p.value! })) ?? []);
 
+// junit: keyed by job ID string as returned by the API
+const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
+
+// Aggregate per-job stats for the Jobs table
+const junitByJob = computed(() => {
+  if (!junitReports.value || !p.value) return null;
+  return p.value.jobs.map((job) => {
+    const suites = junitReports.value![String(job.id)] ?? [];
+    const s = { total: 0, passed: 0, failed: 0, skipped: 0, errors: 0, duration: 0 };
+    for (const suite of suites) {
+      s.total += suite.total; s.passed += suite.passed; s.failed += suite.failed;
+      s.skipped += suite.skipped; s.errors += suite.errors; s.duration += suite.duration;
+    }
+    return { job, ...s, hasSuites: suites.length > 0 };
+  }).filter((r) => r.hasSuites);
+});
+
+const junitSummary = computed(() => {
+  if (!junitByJob.value?.length) return null;
+  const s = { total: 0, passed: 0, failed: 0, skipped: 0, errors: 0, duration: 0 };
+  for (const r of junitByJob.value) {
+    s.total += r.total; s.passed += r.passed; s.failed += r.failed;
+    s.skipped += r.skipped; s.errors += r.errors; s.duration += r.duration;
+  }
+  return s;
+});
+
+const tabs = computed(() => {
+  const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
+  if (junitReports.value !== null) t.push(['tests', 'Tests']);
+  return t;
+});
+
+// Drill-down: selected job in the Tests tab
+const drillJob = ref<{ id: number; name: string } | null>(null);
+const drillSuites = computed(() =>
+  drillJob.value ? (junitReports.value?.[String(drillJob.value.id)] ?? []) : null
+);
+const drillSummary = computed(() => {
+  if (!drillSuites.value?.length) return null;
+  const s = { total: 0, passed: 0, failed: 0, skipped: 0, errors: 0, duration: 0 };
+  for (const suite of drillSuites.value) {
+    s.total += suite.total; s.passed += suite.passed; s.failed += suite.failed;
+    s.skipped += suite.skipped; s.errors += suite.errors; s.duration += suite.duration;
+  }
+  return s;
+});
+const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases) ?? []);
+
+// Details modal for a single test case
+const selectedCase = ref<JUnitCase | null>(null);
+
 const { run, error } = usePoll(async () => {
   const data = await get<PipelineDetail>(`/pipelines/${id}`);
   return () => {
@@ -26,6 +78,17 @@ const { run, error } = usePoll(async () => {
   };
 });
 run();
+
+// Fetch junit report once after pipeline loads; silently ignore if none
+watch(() => p.value?.id, async (pid) => {
+  if (!pid || junitReports.value !== null) return;
+  try {
+    const data = await get<Record<string, JUnitSuite[]>>(`/pipelines/${pid}/report/junit`);
+    junitReports.value = data;
+  } catch {
+    junitReports.value = {};
+  }
+});
 
 async function act(path: string) {
   failed.value = '';
@@ -79,11 +142,116 @@ async function act(path: string) {
     <Alert v-if="p.error" variant="danger" title="Unable to create pipeline" class="gl-mt-3">
       <pre class="gl-mb-0 gl-whitespace-pre-wrap">{{ p.error }}</pre>
     </Alert>
-    <Tabs param="tab" :tabs="[['pipeline', 'Pipeline'], ['jobs', 'Jobs']]" :count="route.query.tab === 'jobs' ? p.jobs.length : undefined">
+    <Tabs param="tab" :tabs="tabs" :count="route.query.tab === 'jobs' ? p.jobs.length : route.query.tab === 'tests' && junitSummary ? junitSummary.failed || undefined : undefined">
       <div class="tab-content gl-tab-content">
         <JobTable v-if="route.query.tab === 'jobs'" :rows="rows" />
+        <div v-else-if="route.query.tab === 'tests'" class="gl-p-5">
+          <!-- Empty state -->
+          <div v-if="!junitSummary" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
+            <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
+            <p class="gl-font-bold gl-text-default gl-mb-2">There are no test reports for this pipeline</p>
+            <p class="gl-text-sm">Configure a job with <code>artifacts:reports:junit</code> to show results here.</p>
+          </div>
+          <template v-else-if="drillJob && drillSummary">
+            <!-- Drill-down: test cases for a specific job -->
+            <div class="gl-flex gl-items-center gl-gap-3 gl-mb-4">
+              <button type="button" class="btn gl-button btn-default btn-sm btn-icon" @click="drillJob = null">
+                <Icon name="arrow-left" cls="s16 gl-fill-current gl-button-icon" />
+              </button>
+              <h2 class="gl-m-0 gl-text-lg gl-font-bold">{{ drillJob.name }}</h2>
+            </div>
+            <!-- Summary bar -->
+            <div class="gl-mb-5">
+              <div class="gl-flex gl-flex-wrap gl-gap-5 gl-mb-3 gl-text-sm">
+                <span><strong>{{ drillSummary.total }}</strong> tests</span>
+                <span :class="drillSummary.failed ? 'gl-text-red-500' : ''"><strong>{{ drillSummary.failed }}</strong> failures</span>
+                <span v-if="drillSummary.errors" class="gl-text-red-500"><strong>{{ drillSummary.errors }}</strong> errors</span>
+                <span class="gl-text-subtle">{{ drillSummary.total ? Math.round((drillSummary.passed / drillSummary.total) * 100) : 100 }}% success rate</span>
+                <span class="gl-text-subtle">{{ long(Math.round(drillSummary.duration)) }}</span>
+              </div>
+              <div class="gl-h-2 gl-rounded-full gl-overflow-hidden" style="background:var(--gl-color-red-500,#dd2b0e)">
+                <div class="gl-h-full gl-rounded-full" style="background:var(--gl-color-green-500,#108548)"
+                  :style="{ width: drillSummary.total ? `${Math.round((drillSummary.passed / drillSummary.total) * 100)}%` : '100%' }"></div>
+              </div>
+            </div>
+            <!-- Tests table: Suite | Name | Status | Execution time | Details -->
+            <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Tests</h2>
+            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+              <thead>
+                <tr class="gl-border-b gl-border-default">
+                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold" style="width:30%">Suite</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Name</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-center gl-font-bold" style="width:60px">Status</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold" style="width:110px">Execution time</th>
+                  <th class="gl-py-2 gl-text-right gl-font-bold" style="width:110px">Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in drillCases" :key="c.suite + c.classname + c.name" class="gl-border-b gl-border-subtle">
+                  <td class="gl-py-3 gl-pr-4 gl-text-subtle gl-break-all gl-align-top">{{ c.classname || c.suite }}</td>
+                  <td class="gl-py-3 gl-pr-4 gl-break-all gl-align-top">{{ c.name }}</td>
+                  <td class="gl-py-3 gl-pr-4 gl-text-center gl-align-top">
+                    <Icon
+                      :name="c.status === 'passed' ? 'check-circle' : c.status === 'skipped' ? 'dash-circle' : 'status-failed'"
+                      :cls="`s16 gl-fill-current ${c.status === 'passed' ? 'gl-text-green-500' : c.status === 'skipped' ? 'gl-text-subtle' : 'gl-text-red-500'}`"
+                    />
+                  </td>
+                  <td class="gl-py-3 gl-pr-4 gl-text-right gl-text-subtle gl-whitespace-nowrap gl-align-top">{{ c.duration.toFixed(2) }}s</td>
+                  <td class="gl-py-3 gl-text-right gl-align-top">
+                    <button v-if="c.message || c.status !== 'passed'" type="button" class="btn gl-button btn-default btn-sm" @click="selectedCase = c">
+                      <span class="gl-button-text">View details</span>
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+          <template v-else>
+            <!-- Jobs list view -->
+            <div class="gl-mb-5">
+              <div class="gl-flex gl-flex-wrap gl-gap-5 gl-mb-3 gl-text-sm">
+                <span><strong>{{ junitSummary.total }}</strong> tests</span>
+                <span :class="junitSummary.failed ? 'gl-text-red-500' : ''"><strong>{{ junitSummary.failed }}</strong> failures</span>
+                <span v-if="junitSummary.errors" class="gl-text-red-500"><strong>{{ junitSummary.errors }}</strong> errors</span>
+                <span class="gl-text-subtle"><strong>{{ junitSummary.skipped }}</strong> skipped</span>
+                <span class="gl-text-subtle">{{ junitSummary.total ? Math.round((junitSummary.passed / junitSummary.total) * 100) : 100 }}% success rate</span>
+                <span class="gl-text-subtle">{{ long(Math.round(junitSummary.duration)) }}</span>
+              </div>
+              <div class="gl-h-2 gl-rounded-full gl-overflow-hidden" style="background:var(--gl-color-red-500,#dd2b0e)">
+                <div class="gl-h-full gl-rounded-full" style="background:var(--gl-color-green-500,#108548)"
+                  :style="{ width: junitSummary.total ? `${Math.round((junitSummary.passed / junitSummary.total) * 100)}%` : '100%' }"></div>
+              </div>
+            </div>
+            <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Jobs</h2>
+            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+              <thead>
+                <tr class="gl-border-b gl-border-default">
+                  <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold">Job</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold">Execution time</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold">Failed</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold">Errors</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold">Skipped</th>
+                  <th class="gl-py-2 gl-pr-4 gl-text-right gl-font-bold">Passed</th>
+                  <th class="gl-py-2 gl-text-right gl-font-bold">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in junitByJob" :key="r.job.id" class="gl-border-b gl-border-subtle gl-cursor-pointer hover:gl-bg-subtle" @click="drillJob = { id: r.job.id, name: r.job.name }">
+                  <td class="gl-py-2 gl-pr-4 gl-link">{{ r.job.name }}</td>
+                  <td class="gl-py-2 gl-pr-4 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ long(Math.round(r.duration)) }}</td>
+                  <td class="gl-py-2 gl-pr-4 gl-text-right" :class="r.failed ? 'gl-text-red-500 gl-font-bold' : 'gl-text-subtle'">{{ r.failed }}</td>
+                  <td class="gl-py-2 gl-pr-4 gl-text-right" :class="r.errors ? 'gl-text-red-500' : 'gl-text-subtle'">{{ r.errors }}</td>
+                  <td class="gl-py-2 gl-pr-4 gl-text-right gl-text-subtle">{{ r.skipped }}</td>
+                  <td class="gl-py-2 gl-pr-4 gl-text-right gl-text-subtle">{{ r.passed }}</td>
+                  <td class="gl-py-2 gl-text-right gl-text-subtle">{{ r.total }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+        </div>
+
         <div
-          v-else-if="p.jobs.length"
+          v-else
           class="pipeline-graph gl-position-relative gl-flex gl-whitespace-nowrap gl-rounded-lg pipeline-graph-container gl-pipeline-min-h gl-mt-3 gl-items-start gl-overflow-auto gl-bg-subtle gl-pb-8 gl-pt-3"
         >
           <div class="gl-flex gl-flex-wrap @sm/panel:gl-flex-nowrap">
@@ -137,5 +305,37 @@ async function act(path: string) {
         </div>
       </div>
     </Tabs>
+    <!-- Details modal (Teleport to body to avoid v-if chain interruption) -->
+    <Teleport to="body">
+      <div v-if="selectedCase" class="gl-modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center" @click.self="selectedCase = null">
+        <div class="gl-modal gl-card" style="min-width:400px;max-width:640px;width:90%;background:#fff;border-radius:4px;padding:1.5rem">
+          <div class="gl-flex gl-justify-between gl-items-start gl-mb-4">
+            <h3 class="gl-m-0 gl-text-md gl-font-bold gl-break-all">{{ selectedCase.classname || selectedCase.suite }}</h3>
+            <button type="button" class="btn gl-button btn-default btn-sm btn-icon gl-ml-4" @click="selectedCase = null">
+              <Icon name="close" cls="s16 gl-fill-current gl-button-icon" />
+            </button>
+          </div>
+          <table class="gl-w-full gl-text-sm gl-mb-4" style="border-collapse:collapse">
+            <tr class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold" style="width:140px">Name</td>
+              <td class="gl-py-2 gl-break-all">{{ selectedCase.name }}</td>
+            </tr>
+            <tr class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Execution time</td>
+              <td class="gl-py-2">{{ selectedCase.duration.toFixed(2) }}s</td>
+            </tr>
+            <tr v-if="selectedCase.message">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Error</td>
+              <td class="gl-py-2"><pre class="gl-m-0 gl-text-xs gl-whitespace-pre-wrap gl-text-red-500">{{ selectedCase.message }}</pre></td>
+            </tr>
+          </table>
+          <div class="gl-flex gl-justify-end">
+            <button type="button" class="btn gl-button btn-confirm btn-md" @click="selectedCase = null">
+              <span class="gl-button-text">Close</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </template>
 </template>

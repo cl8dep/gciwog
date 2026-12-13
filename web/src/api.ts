@@ -30,6 +30,15 @@ export interface PipelineDetail extends Pipeline { jobs: Job[]; upstream?: Pipel
 export interface Trace { offset: number; size: number; next: number; content: string; complete: boolean }
 export interface CreatedRunner extends Runner { token: string; url: string }
 
+export interface JUnitCase {
+  suite: string; name: string; classname?: string; duration: number
+  status: 'passed' | 'failed' | 'skipped' | 'error'; message?: string
+}
+export interface JUnitSuite {
+  name: string; total: number; passed: number; failed: number; skipped: number; errors: number
+  duration: number; cases: JUnitCase[]
+}
+
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
