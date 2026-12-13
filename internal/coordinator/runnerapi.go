@@ -238,6 +238,7 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 		if err := s.store.UpdateRunnerContact(rn); err != nil {
 			log.Printf("runner %d: saving contact: %v", rn.ID, err)
 		}
+		s.bus.publish("runner", runnerEvent{ID: rn.ID, Name: rn.Name, LastContact: rn.Contacted.UTC().Format(time.RFC3339)})
 	}
 	return rn, &req
 }

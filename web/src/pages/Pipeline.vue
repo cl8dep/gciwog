@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { get, post, type JUnitCase, type JUnitSuite, type PipelineDetail } from '../api.ts';
+import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -10,7 +10,7 @@ import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { active, ago, clock, forgeIcon, label, long, stamp } from '../format.ts';
-import { usePoll } from '../poll.ts';
+import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
 const id = route.params.id as string;
@@ -70,14 +70,24 @@ const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases) ?? 
 // Details modal for a single test case
 const selectedCase = ref<JUnitCase | null>(null);
 
-const { run, error } = usePoll(async () => {
-  const data = await get<PipelineDetail>(`/pipelines/${id}`);
-  return () => {
-    p.value = data;
-    return active(data.status) || data.jobs.some((j) => j.downstream && active(j.downstream.status));
-  };
-});
+const error = ref<HttpError | null>(null);
+
+async function run() {
+  try {
+    p.value = await get<PipelineDetail>(`/pipelines/${id}`);
+    error.value = null;
+  } catch (e) {
+    if (e instanceof HttpError) error.value = e;
+  }
+}
 run();
+
+useEvents('job', (data) => {
+  const ev = data as { id: number; pipeline_id: number; status: string };
+  if (!p.value || ev.pipeline_id !== p.value.id) return;
+  const j = p.value.jobs.find((j) => j.id === ev.id);
+  if (j) j.status = ev.status;
+});
 
 // Fetch junit report once after pipeline loads; silently ignore if none
 watch(() => p.value?.id, async (pid) => {

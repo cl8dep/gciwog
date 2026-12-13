@@ -1,25 +1,34 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { del, get, type Runner } from '../api.ts';
+import { HttpError, del, get, type Runner } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
 import Heading from '../components/Heading.vue';
 import Icon from '../components/Icon.vue';
 import { ago, stamp } from '../format.ts';
-import { usePoll } from '../poll.ts';
+import { useEvents } from '../useEvents.ts';
 
 const runners = ref<Runner[]>([]);
 const failed = ref('');
+const error = ref<HttpError | null>(null);
+const loaded = ref(false);
 
-// Polls so status and last contact stay current.
-const { run, error, loaded } = usePoll(async () => {
-  const data = await get<Runner[]>('/runners');
-  return () => {
-    runners.value = data;
-    return true;
-  };
+async function load() {
+  try {
+    runners.value = await get<Runner[]>('/runners');
+    error.value = null;
+    loaded.value = true;
+  } catch (e) {
+    if (e instanceof HttpError) error.value = e;
+  }
+}
+load();
+
+useEvents('runner', (data) => {
+  const ev = data as { id: number; name: string; last_contact: string };
+  const r = runners.value.find((r) => r.id === ev.id);
+  if (r) r.contacted = ev.last_contact;
 });
-run();
 
 async function remove(r: Runner) {
   if (!confirm(`Delete runner #${r.id} ${r.name}? It stops taking jobs right away.`)) return;
@@ -29,7 +38,7 @@ async function remove(r: Runner) {
   } catch (e) {
     failed.value = (e as Error).message;
   }
-  run();
+  load();
 }
 </script>
 
