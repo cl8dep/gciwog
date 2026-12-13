@@ -490,13 +490,23 @@ func (s *Server) jobURL(j *pipeline.Job) string {
 }
 
 // setStatus calls the forge. Never call it with the lock held.
+// If the first attempt fails it retries twice in a goroutine with exponential backoff.
 func (s *Server) setStatus(p *pipeline.Pipeline, st forge.Status) {
 	if p.Forge == nil {
 		return
 	}
-	if err := p.Forge.SetStatus(p.Event, st); err != nil {
-		log.Printf("pipeline %d: status %s=%s failed: %v", p.ID, st.Context, st.State, err)
+	if err := p.Forge.SetStatus(p.Event, st); err == nil {
+		return
 	}
+	go func() {
+		for _, d := range []time.Duration{2 * time.Second, 8 * time.Second} {
+			time.Sleep(d)
+			if err := p.Forge.SetStatus(p.Event, st); err == nil {
+				return
+			}
+		}
+		log.Printf("pipeline %d: status %s=%s failed after 3 attempts", p.ID, st.Context, st.State)
+	}()
 }
 
 // report sends a job's state as a commit status. Allowed failures and optional manual jobs
