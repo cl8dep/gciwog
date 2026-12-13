@@ -177,7 +177,7 @@ document.addEventListener('fullscreenchange', () => {
   fullscreen.value = !!document.fullscreenElement;
 });
 
-const stripAnsi = (s: string) => s.replace(/\x1b\[[^m]*m/g, '');
+const stripAnsi = (s: string) => s.replace(/\x1b\[[^a-zA-Z]*[a-zA-Z]/g, '');
 
 const rowRaw = (r: FlatRow) => r.kind === 'line' ? r.line.text : (r.step.lines[0]?.text ?? '');
 const rowText = (r: FlatRow) => stripAnsi(rowRaw(r));
