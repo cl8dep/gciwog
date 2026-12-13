@@ -2,6 +2,8 @@
 package reports
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"encoding/xml"
 	"io"
@@ -46,7 +48,25 @@ type JUnitCase struct {
 	Message   string  `json:"message,omitempty"`
 }
 
+// decompress transparently handles gzip-compressed reports (gitlab-runner compresses report artifacts).
+func decompress(r io.Reader) (io.Reader, error) {
+	buf := make([]byte, 2)
+	n, err := io.ReadFull(r, buf)
+	if err != nil && n == 0 {
+		return nil, err
+	}
+	combined := io.MultiReader(bytes.NewReader(buf[:n]), r)
+	if n == 2 && buf[0] == 0x1f && buf[1] == 0x8b {
+		return gzip.NewReader(combined)
+	}
+	return combined, nil
+}
+
 func (junitParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
 	type xmlCase struct {
 		Name      string  `xml:"name,attr"`
 		Classname string  `xml:"classname,attr"`
