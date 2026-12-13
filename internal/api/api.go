@@ -16,6 +16,7 @@ import (
 
 	"gciwog/internal/api/docs"
 	"gciwog/internal/auth"
+	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -39,6 +40,8 @@ type Control interface {
 	ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string)
 	// SubscribeTrace returns a channel signaled on new log data for jobID, closed when the job ends.
 	SubscribeTrace(jobID int64) (<-chan struct{}, func())
+	// SubscribeEvents returns a channel of coordinator events and a cancel func.
+	SubscribeEvents() (<-chan coordinator.Event, func())
 }
 
 type server struct {
@@ -55,6 +58,7 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth) {
 	s.pipelineRoutes(g)
 	s.jobRoutes(g)
 	s.runnerRoutes(g.Group("/runners", admin))
+	g.GET("/events", s.streamEvents)
 }
 
 // Error is the body of every error response.
