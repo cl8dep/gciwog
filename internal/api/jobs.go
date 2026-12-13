@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -12,6 +14,9 @@ import (
 	"gciwog/internal/store"
 )
 
+// ansiRed matches ANSI escape codes that set foreground color to red (31) or bright red (91).
+var ansiRed = regexp.MustCompile(`\x1b\[(?:\d+;)*(?:31|91)m`)
+
 // traceLimit bounds one read of a log, so a huge log is fetched in parts.
 const traceLimit = 1 << 20
 
@@ -20,6 +25,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 	g.GET("/jobs/:id", s.getJob)
 	g.GET("/jobs/:id/trace", s.getTrace)
 	g.GET("/jobs/:id/trace/raw", s.getRawTrace)
+	g.GET("/jobs/:id/trace/failures", s.getTraceFailures)
 	g.GET("/jobs/:id/artifacts/:type", s.getArtifact)
 	g.GET("/jobs/:id/report/:type", s.getReport)
 	g.POST("/jobs/:id/play", s.playJob)
@@ -186,6 +192,48 @@ func (s *server) getRawTrace(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+}
+
+// getTraceFailures scans the full log and returns byte offsets of lines containing
+// red ANSI sequences (failed steps). The client uses these to navigate failures
+// even when the log window has not loaded those chunks yet.
+func (s *server) getTraceFailures(c *gin.Context) {
+	jid, ok := id(c)
+	if !ok {
+		return
+	}
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
+		respond(c, err)
+		return
+	}
+	var offsets []int
+	pos := 0
+	for {
+		data, start, size, err := s.store.Trace(j.ID, pos, traceLimit)
+		if err != nil {
+			respond(c, err)
+			return
+		}
+		if len(data) == 0 {
+			break
+		}
+		linePos := start
+		for _, line := range bytes.Split(data, []byte("\n")) {
+			if ansiRed.Match(line) {
+				offsets = append(offsets, linePos)
+			}
+			linePos += len(line) + 1
+		}
+		pos = start + len(data)
+		if pos >= size {
+			break
+		}
+	}
+	if offsets == nil {
+		offsets = []int{}
+	}
+	c.JSON(http.StatusOK, offsets)
 }
 
 // getArtifact godoc

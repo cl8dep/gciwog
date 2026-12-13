@@ -180,14 +180,54 @@ document.addEventListener('fullscreenchange', () => {
 
 const stripAnsi = (s: string) => s.replace(/\x1b\[[^m]*m/g, '');
 
-const rowText = (r: FlatRow) =>
-  r.kind === 'line' ? stripAnsi(r.line.text) : (r.step.lines[0] ? stripAnsi(r.step.lines[0].text) : r.step.name);
+const rowRaw = (r: FlatRow) => r.kind === 'line' ? r.line.text : (r.step.lines[0]?.text ?? '');
+const rowText = (r: FlatRow) => stripAnsi(rowRaw(r));
 
 const searchMatches = computed(() => {
   const q = searchQuery.value.toLowerCase();
   if (!q) return [] as number[];
   return flatRows.value.map((r, i) => ({ i, t: rowText(r).toLowerCase() })).filter(r => r.t.includes(q)).map(r => r.i);
 });
+
+// Failure navigation: backend scans the full log (regardless of the in-memory window)
+// and returns byte offsets of lines with red ANSI. The frontend fetches the right
+// chunk on demand so windowing never hides a failure.
+const redAnsi = /\x1b\[(?:\d+;)*(?:31|91)m/;
+const failureOffsets = ref<number[]>([]);
+const failureIdx = ref(0);
+
+watch(() => j.value?.id, async (jid) => {
+  if (!jid) return;
+  try {
+    failureOffsets.value = await get<number[]>(`/jobs/${jid}/trace/failures`);
+  } catch { failureOffsets.value = []; }
+}, { immediate: true });
+
+async function navFailure() {
+  if (!failureOffsets.value.length) return;
+  const offset = failureOffsets.value[failureIdx.value];
+  failureIdx.value = (failureIdx.value + 1) % failureOffsets.value.length;
+
+  // Load the window chunk that contains this offset if it's not already in memory.
+  if (offset < winStart || offset >= winEnd) {
+    const fetchAt = Math.max(0, offset - CHUNK / 2);
+    const t = await get<Trace>(`/jobs/${j.value!.id}/trace?offset=${fetchAt}`);
+    win.value = t.content;
+    winStart = t.offset;
+    winEnd = t.next;
+    totalSize = t.size;
+    hasBefore.value = winStart > 0;
+    hasAfter.value = winEnd < totalSize;
+    initialized = true;
+    await nextTick();
+  }
+
+  // Scroll to the first red row in the now-correct window.
+  const idx = flatRows.value.findIndex(r => redAnsi.test(rowRaw(r)));
+  if (idx >= 0) virtualizer.value.scrollToIndex(idx, { align: 'center' });
+}
+
+watch(failureOffsets, () => { failureIdx.value = 0; });
 
 function navMatch(dir: 1 | -1) {
   if (!searchMatches.value.length) return;
@@ -273,17 +313,17 @@ const logState = computed(() => {
                 <div class="gl-relative gl-flex gl-items-center">
                   <input
                     v-model="searchQuery"
-                    type="search"
+                    type="text"
                     placeholder="Search visible log output"
                     class="gl-form-input form-control"
-                    style="width:200px;padding-right:4rem"
+                    style="width:200px;padding-right:2.5rem"
                     @keydown.enter.prevent="navMatch(1)"
                     @keydown.shift.enter.prevent="navMatch(-1)"
                   />
-                  <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-9 gl-text-xs gl-text-subtle gl-whitespace-nowrap">
+                  <span v-if="searchQuery && searchMatches.length" class="gl-absolute gl-right-8 gl-text-xs gl-text-subtle gl-whitespace-nowrap" style="font-size:10px">
                     {{ searchIdx + 1 }}/{{ searchMatches.length }}
                   </span>
-                  <Icon name="search-sm" cls="s16 gl-fill-current gl-absolute gl-right-3 gl-pointer-events-none gl-text-subtle" />
+                  <Icon name="search-sm" cls="s16 gl-fill-current gl-absolute gl-right-2 gl-pointer-events-none gl-text-subtle" />
                 </div>
                 <div class="gl-button-group btn-group" role="group">
                   <button type="button" title="Scroll to previous result" aria-label="Scroll to previous result" class="btn gl-button btn-default btn-md btn-icon" :disabled="!searchMatches.length" @click="navMatch(-1)">
@@ -297,8 +337,11 @@ const logState = computed(() => {
                   <a :href="`/api/v1/jobs/${id}/trace/raw`" target="_blank" title="Show complete raw" aria-label="Show complete raw" class="btn gl-button btn-default btn-md btn-icon">
                     <Icon name="doc-code" cls="s16 gl-fill-current gl-button-icon" />
                   </a>
+                  <button type="button" title="Scroll to next failure" aria-label="Scroll to next failure" class="btn gl-button btn-default btn-md btn-icon" :disabled="!failureOffsets.length" @click="navFailure">
+                    <Icon name="soft-wrap" cls="s16 gl-fill-current gl-button-icon" />
+                  </button>
                   <button type="button" :title="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :aria-label="wrapLines ? 'Disable soft wrap' : 'Enable soft wrap'" :class="['btn gl-button btn-default btn-md btn-icon', wrapLines ? 'active' : '']" @click="wrapLines = !wrapLines">
-                    <Icon :name="wrapLines ? 'soft-unwrap' : 'soft-wrap'" cls="s16 gl-fill-current gl-button-icon" />
+                    <Icon :name="wrapLines ? 'list-bulleted' : 'list-bulleted'" cls="s16 gl-fill-current gl-button-icon" />
                   </button>
                   <button type="button" title="Scroll to top" aria-label="Scroll to top" class="btn gl-button btn-default btn-md btn-icon" @click="box?.scrollTo({ top: 0, behavior: 'smooth' })">
                     <Icon name="scroll_up" cls="s16 gl-fill-current gl-button-icon" />
