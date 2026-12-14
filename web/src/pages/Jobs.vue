@@ -1,34 +1,54 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { list, type JobListItem } from '../api.ts';
+import { HttpError, get, list, type JobListItem } from '../api.ts';
 import Empty from '../components/Empty.vue';
 import Heading from '../components/Heading.vue';
 import JobTable from '../components/JobTable.vue';
 import Pager from '../components/Pager.vue';
 import Tabs from '../components/Tabs.vue';
-import { active } from '../format.ts';
-import { usePoll } from '../poll.ts';
+import { useEvents } from '../useEvents.ts';
 
 const PER_PAGE = 30;
 const route = useRoute();
 const jobs = ref<JobListItem[]>([]);
 const total = ref(0);
+const error = ref<HttpError | null>(null);
+const loaded = ref(false);
 const rows = computed(() => jobs.value.map((j) => ({ job: j, pipeline: j.pipeline })));
 
-const { run, error, loaded } = usePoll(async () => {
-  const { items, total: t } = await list<JobListItem>('/jobs', {
-    scope: (route.query.scope as string) || 'all',
-    page: Number(route.query.page) || 1,
-    per_page: PER_PAGE,
-  });
-  return () => {
+async function load() {
+  try {
+    const { items, total: t } = await list<JobListItem>('/jobs', {
+      scope: (route.query.scope as string) || 'all',
+      page: Number(route.query.page) || 1,
+      per_page: PER_PAGE,
+    });
     jobs.value = items;
     total.value = t;
-    return items.some((j) => active(j.status));
-  };
+    error.value = null;
+    loaded.value = true;
+  } catch (e) {
+    if (e instanceof HttpError) error.value = e;
+  }
+}
+
+watch(() => route.query, load, { immediate: true });
+
+useEvents('job', async (data) => {
+  const ev = data as { id: number; pipeline_id: number; name: string; status: string };
+  const j = jobs.value.find((j) => j.id === ev.id);
+  if (j) {
+    j.status = ev.status;
+  } else if (Number(route.query.page || 1) === 1) {
+    // New job not yet in the list — fetch it and prepend
+    try {
+      const full = await get<JobListItem>(`/jobs/${ev.id}`);
+      jobs.value.unshift(full);
+      total.value++;
+    } catch {}
+  }
 });
-watch(() => route.query, run, { immediate: true });
 </script>
 
 <template>

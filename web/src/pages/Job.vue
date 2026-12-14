@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { get, post, type JobDetail, type Trace } from '../api.ts';
+import { HttpError, get, post, type JobDetail, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -10,7 +10,7 @@ import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import { active, ago, clock, fromNow, long, stamp, words } from '../format.ts';
 import { ansi, flattenSteps, parseSteps } from '../log.ts';
-import { usePoll } from '../poll.ts';
+import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
 const id = route.params.id as string;
@@ -106,16 +106,19 @@ function onScroll() {
 }
 
 let first = true;
-const { run, error } = usePoll(async () => {
-  const data = await get<JobDetail>(`/jobs/${id}`);
-  const t = data.log_expired
-    ? null
-    : initialized
-      ? await get<Trace>(`/jobs/${id}/trace?offset=${winEnd}`)
-      : await get<Trace>(`/jobs/${id}/trace?offset=${-CHUNK}`);
-  return () => {
+const error = ref<HttpError | null>(null);
+
+async function run() {
+  try {
+    const data = await get<JobDetail>(`/jobs/${id}`);
+    const t = data.log_expired
+      ? null
+      : initialized
+        ? await get<Trace>(`/jobs/${id}/trace?offset=${winEnd}`)
+        : await get<Trace>(`/jobs/${id}/trace?offset=${-CHUNK}`);
     const follow = atBottom();
     j.value = data;
+    error.value = null;
     if (t) {
       if (!initialized) {
         win.value = t.content;
@@ -129,14 +132,77 @@ const { run, error } = usePoll(async () => {
         appendContent(t.content, t.next, t.size);
       }
     }
-    // A running job opens at the tail and follows it while scrolled to the bottom.
     if (t?.content && (follow || (first && active(data.status)))) {
       nextTick(() => box.value?.scrollTo({ top: box.value!.scrollHeight }));
     }
     first = false;
-    return active(data.status) || (!!data.downstream && active(data.downstream.status));
-  };
+  } catch (e) {
+    if (e instanceof HttpError) error.value = e;
+  }
+}
+
+useEvents('job', (data) => {
+  const ev = data as { id: number; status: string };
+  if (ev.id !== Number(id)) return;
+  if (j.value) j.value = { ...j.value, status: ev.status };
 });
+
+// SSE log streaming: used for running jobs instead of polling for new log data.
+let es: EventSource | null = null;
+
+function startSSE() {
+  if (es) return;
+  if (typeof EventSource === 'undefined') return; // fallback: polling handles it
+  const src = new EventSource(`/api/v1/jobs/${id}/trace/stream`);
+  es = src;
+
+  src.onmessage = (ev) => {
+    try {
+      const { offset, chunk } = JSON.parse(ev.data) as { offset: number; chunk: string };
+      const bytes = atob(chunk);
+      // Only append if this chunk follows our current window end (guard against overlap).
+      if (offset <= winEnd) {
+        const overlap = winEnd - offset;
+        const content = bytes.slice(overlap);
+        if (content) {
+          const follow = atBottom();
+          appendContent(content, offset + bytes.length, totalSize || offset + bytes.length);
+          if (follow) nextTick(() => box.value?.scrollTo({ top: box.value!.scrollHeight }));
+        }
+      }
+    } catch { /* ignore malformed event */ }
+  };
+
+  src.addEventListener('done', () => {
+    src.close();
+    es = null;
+    // Final fetch to sync job status and ensure log is complete.
+    run();
+  });
+
+  src.onerror = () => {
+    src.close();
+    es = null;
+    // SSE failed: fall back to polling.
+    run();
+  };
+}
+
+onUnmounted(() => {
+  es?.close();
+  es = null;
+});
+
+// Watch job status: open SSE when active, close when done.
+watch(() => j.value?.status, (status) => {
+  if (status && active(status)) {
+    startSSE();
+  } else if (es) {
+    es.close();
+    es = null;
+  }
+});
+
 run();
 
 async function act(action: string) {

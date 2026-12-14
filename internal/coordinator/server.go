@@ -48,6 +48,119 @@ type Server struct {
 	lastPipelineID int64
 	lastJobID      int64
 	runners        map[string]*store.Runner // by token hash
+
+	bcast logBroadcaster
+	bus   eventBus
+}
+
+// Event is a typed coordinator event pushed to global SSE subscribers.
+type Event struct {
+	Kind string `json:"kind"` // "pipeline" | "job" | "runner"
+	Data any    `json:"data"`
+}
+
+type pipelineEvent struct {
+	ID     int64  `json:"id"`
+	Status string `json:"status"`
+}
+
+type jobEvent struct {
+	ID         int64  `json:"id"`
+	PipelineID int64  `json:"pipeline_id"`
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+}
+
+type runnerEvent struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	LastContact string `json:"last_contact"` // RFC3339
+}
+
+// eventBus fans out coordinator events to global SSE subscribers.
+type eventBus struct {
+	mu   sync.Mutex
+	subs []chan Event
+}
+
+func (b *eventBus) subscribe() (<-chan Event, func()) {
+	ch := make(chan Event, 32)
+	b.mu.Lock()
+	b.subs = append(b.subs, ch)
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		b.subs = slices.DeleteFunc(b.subs, func(c chan Event) bool { return c == ch })
+		b.mu.Unlock()
+		close(ch)
+	}
+}
+
+// publish sends an event to all subscribers. Safe to call with the main mutex held.
+func (b *eventBus) publish(kind string, data any) {
+	ev := Event{Kind: kind, Data: data}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, ch := range b.subs {
+		select {
+		case ch <- ev:
+		default: // slow subscriber: drop rather than block
+		}
+	}
+}
+
+// logBroadcaster fans out per-job log notifications to SSE subscribers.
+// Its own mutex is always taken after the main server mutex when both are needed.
+type logBroadcaster struct {
+	mu   sync.Mutex
+	subs map[int64][]chan struct{}
+}
+
+func (b *logBroadcaster) subscribe(jobID int64) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	b.mu.Lock()
+	if b.subs == nil {
+		b.subs = make(map[int64][]chan struct{})
+	}
+	b.subs[jobID] = append(b.subs[jobID], ch)
+	b.mu.Unlock()
+	return ch, func() {
+		b.mu.Lock()
+		list := b.subs[jobID]
+		for i, c := range list {
+			if c == ch {
+				b.subs[jobID] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		b.mu.Unlock()
+	}
+}
+
+// notify signals all SSE subscribers for jobID that new data is available.
+// Safe to call with the main mutex held.
+func (b *logBroadcaster) notify(jobID int64) {
+	b.mu.Lock()
+	list := b.subs[jobID]
+	b.mu.Unlock()
+	for _, ch := range list {
+		select {
+		case ch <- struct{}{}:
+		default: // subscriber already has a pending notification
+		}
+	}
+}
+
+// close signals all SSE subscribers for jobID that the job is done and cleans up.
+// Safe to call with the main mutex held.
+func (b *logBroadcaster) close(jobID int64) {
+	b.mu.Lock()
+	list := b.subs[jobID]
+	delete(b.subs, jobID)
+	b.mu.Unlock()
+	for _, ch := range list {
+		close(ch)
+	}
 }
 
 // New creates a coordinator and loads the pipelines saved in the store.
@@ -182,6 +295,10 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	s.pipelinesMap[p.ID] = p
 	s.advance(p) // first-stage manual jobs, and jobs with nothing upstream that do not run
 	log.Printf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error)
+	s.bus.publish("pipeline", pipelineEvent{ID: p.ID, Status: p.Status()})
+	for _, j := range p.Jobs {
+		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: p.ID, Name: j.Name, Status: j.State})
+	}
 	return nil
 }
 
@@ -373,6 +490,7 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	j.State, j.Finished = state, time.Now()
 	j.FailureReason, j.ExitCode = reason, exitCode
 	s.save(j)
+	s.bcast.close(j.ID)
 	out := []change{{j, state}}
 	retried := false
 	if state == pipeline.Failed && autoRetry(j) {
@@ -401,9 +519,12 @@ func (s *Server) Play(id int64) error {
 	}
 	j.State, j.When = pipeline.Pending, "on_success" // its upstream already passed
 	s.save(j)
+	pid, pstatus := j.Pipeline.ID, j.Pipeline.Status()
 	s.mu.Unlock()
 	log.Printf("job %d (%s) started by hand", j.ID, j.Name)
 	s.report(j, pipeline.Pending)
+	s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: pid, Name: j.Name, Status: pipeline.Pending})
+	s.bus.publish("pipeline", pipelineEvent{ID: pid, Status: pstatus})
 	return nil
 }
 
@@ -473,6 +594,17 @@ func (s *Server) ReadRunners(fn func([]*store.Runner)) {
 	fn(rs)
 }
 
+// SubscribeTrace returns a channel that is signaled when new log data arrives for jobID
+// and closed when the job ends. The caller must invoke the returned cancel func when done.
+func (s *Server) SubscribeTrace(jobID int64) (<-chan struct{}, func()) {
+	return s.bcast.subscribe(jobID)
+}
+
+// SubscribeEvents returns a channel that receives coordinator events and a cancel func.
+func (s *Server) SubscribeEvents() (<-chan Event, func()) {
+	return s.bus.subscribe()
+}
+
 // PublicURL is where runners and browsers reach this server.
 func (s *Server) PublicURL() string { return s.publicURL }
 
@@ -528,8 +660,14 @@ func (s *Server) report(j *pipeline.Job, state string) {
 }
 
 func (s *Server) reportAll(cs []change) {
+	seen := map[int64]bool{}
 	for _, c := range cs {
 		s.report(c.job, c.state)
+		s.bus.publish("job", jobEvent{ID: c.job.ID, PipelineID: c.job.Pipeline.ID, Name: c.job.Name, Status: c.state})
+		if !seen[c.job.Pipeline.ID] {
+			seen[c.job.Pipeline.ID] = true
+			s.bus.publish("pipeline", pipelineEvent{ID: c.job.Pipeline.ID, Status: c.job.Pipeline.Status()})
+		}
 	}
 }
 

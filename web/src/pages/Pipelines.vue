@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { list, type Pipeline } from '../api.ts';
+import { HttpError, list, type Pipeline } from '../api.ts';
 import Avatar from '../components/Avatar.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Empty from '../components/Empty.vue';
@@ -10,27 +10,44 @@ import Icon from '../components/Icon.vue';
 import Pager from '../components/Pager.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
-import { active, ago, forgeIcon, hms, label, stamp } from '../format.ts';
-import { usePoll } from '../poll.ts';
+import { ago, forgeIcon, hms, label, stamp } from '../format.ts';
+import { useEvents } from '../useEvents.ts';
 
 const PER_PAGE = 20;
 const route = useRoute();
 const pipelines = ref<Pipeline[]>([]);
 const total = ref(0);
+const error = ref<HttpError | null>(null);
+const loaded = ref(false);
 
-const { run, error, loaded } = usePoll(async () => {
-  const { items, total: t } = await list<Pipeline>('/pipelines', {
-    scope: (route.query.scope as string) || 'all',
-    page: Number(route.query.page) || 1,
-    per_page: PER_PAGE,
-  });
-  return () => {
+async function load() {
+  try {
+    const { items, total: t } = await list<Pipeline>('/pipelines', {
+      scope: (route.query.scope as string) || 'all',
+      page: Number(route.query.page) || 1,
+      per_page: PER_PAGE,
+    });
     pipelines.value = items;
     total.value = t;
-    return items.some((p) => active(p.status));
-  };
+    error.value = null;
+    loaded.value = true;
+  } catch (e) {
+    if (e instanceof HttpError) error.value = e;
+  }
+}
+
+watch(() => route.query, load, { immediate: true });
+
+useEvents('pipeline', (data) => {
+  const ev = data as { id: number; status: string };
+  const p = pipelines.value.find((p) => p.id === ev.id);
+  if (p) {
+    p.status = ev.status;
+  } else {
+    // New pipeline: reload the list to get full data.
+    load();
+  }
 });
-watch(() => route.query, run, { immediate: true });
 </script>
 
 <template>

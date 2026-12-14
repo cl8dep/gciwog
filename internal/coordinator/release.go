@@ -33,6 +33,7 @@ func (s *Server) release(j *pipeline.Job, exitCode int) {
 		log.Printf("job %d: saving log: %v", j.ID, err)
 	} else {
 		j.Trace = append(j.Trace, line...)
+		s.bcast.notify(j.ID)
 	}
 	var changed []change
 	if j.State == pipeline.Canceling {
