@@ -51,23 +51,31 @@ func main() {
 		log.Fatal(err)
 	}
 
-	publicURL := strings.TrimSuffix(os.Getenv("PUBLIC_URL"), "/")
+	// first returns the yaml value if set, otherwise the named env var.
+	first := func(val, env string) string {
+		if val != "" {
+			return val
+		}
+		return os.Getenv(env)
+	}
+
+	publicURL := strings.TrimSuffix(first(cfg.PublicURL, "PUBLIC_URL"), "/")
 	if publicURL == "" {
 		publicURL = "http://localhost" + *addr
 	}
 
 	forges := map[string]forge.Forge{}
 	logins := map[string]forge.Login{}
-	if os.Getenv("GITHUB_APP_ID") != "" {
-		gh, err := github.New(os.Getenv("GITHUB_APP_ID"), os.Getenv("GITHUB_APP_KEY"), os.Getenv("GITHUB_WEBHOOK_SECRET"))
+	if appID := first(cfg.GitHub.AppID, "GITHUB_APP_ID"); appID != "" {
+		gh, err := github.New(appID, first(cfg.GitHub.AppKey, "GITHUB_APP_KEY"), first(cfg.GitHub.WebhookSecret, "GITHUB_WEBHOOK_SECRET"))
 		if err != nil {
 			log.Fatal(err)
 		}
 		forges["github"] = gh
 		log.Printf("github: webhook at %s/hooks/github", publicURL)
-		if id, secret := os.Getenv("GITHUB_CLIENT_ID"), os.Getenv("GITHUB_CLIENT_SECRET"); id != "" || secret != "" {
+		if id, secret := first(cfg.GitHub.ClientID, "GITHUB_CLIENT_ID"), first(cfg.GitHub.ClientSecret, "GITHUB_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
-				log.Fatal("GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET go together")
+				log.Fatal("github client_id and client_secret go together")
 			}
 			gh.EnableLogin(id, secret)
 			logins["github"] = gh
@@ -75,16 +83,16 @@ func main() {
 		}
 	}
 
-	if os.Getenv("FORGEJO_URL") != "" {
-		fj, err := forgejo.New(os.Getenv("FORGEJO_URL"), os.Getenv("FORGEJO_WEBHOOK_SECRET"), os.Getenv("FORGEJO_TOKEN"))
+	if url := first(cfg.Forgejo.URL, "FORGEJO_URL"); url != "" {
+		fj, err := forgejo.New(url, first(cfg.Forgejo.WebhookSecret, "FORGEJO_WEBHOOK_SECRET"), first(cfg.Forgejo.Token, "FORGEJO_TOKEN"))
 		if err != nil {
 			log.Fatal(err)
 		}
 		forges["forgejo"] = fj
 		log.Printf("forgejo: webhook at %s/hooks/forgejo", publicURL)
-		if id, secret := os.Getenv("FORGEJO_CLIENT_ID"), os.Getenv("FORGEJO_CLIENT_SECRET"); id != "" || secret != "" {
+		if id, secret := first(cfg.Forgejo.ClientID, "FORGEJO_CLIENT_ID"), first(cfg.Forgejo.ClientSecret, "FORGEJO_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
-				log.Fatal("FORGEJO_CLIENT_ID and FORGEJO_CLIENT_SECRET go together")
+				log.Fatal("forgejo client_id and client_secret go together")
 			}
 			fj.EnableLogin(id, secret)
 			logins["forgejo"] = fj
@@ -92,16 +100,16 @@ func main() {
 		}
 	}
 
-	if os.Getenv("GOGS_URL") != "" {
-		gg, err := gogs.New(os.Getenv("GOGS_URL"), os.Getenv("GOGS_WEBHOOK_SECRET"), os.Getenv("GOGS_TOKEN"))
+	if url := first(cfg.Gogs.URL, "GOGS_URL"); url != "" {
+		gg, err := gogs.New(url, first(cfg.Gogs.WebhookSecret, "GOGS_WEBHOOK_SECRET"), first(cfg.Gogs.Token, "GOGS_TOKEN"))
 		if err != nil {
 			log.Fatal(err)
 		}
 		forges["gogs"] = gg
 		log.Printf("gogs: webhook at %s/hooks/gogs", publicURL)
-		if id, secret := os.Getenv("GOGS_CLIENT_ID"), os.Getenv("GOGS_CLIENT_SECRET"); id != "" || secret != "" {
+		if id, secret := first(cfg.Gogs.ClientID, "GOGS_CLIENT_ID"), first(cfg.Gogs.ClientSecret, "GOGS_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
-				log.Fatal("GOGS_CLIENT_ID and GOGS_CLIENT_SECRET go together")
+				log.Fatal("gogs client_id and client_secret go together")
 			}
 			gg.EnableLogin(id, secret)
 			logins["gogs"] = gg
@@ -109,16 +117,16 @@ func main() {
 		}
 	}
 
-	if os.Getenv("BITBUCKET_TOKEN") != "" {
-		bb, err := bitbucket.New(os.Getenv("BITBUCKET_USERNAME"), os.Getenv("BITBUCKET_TOKEN"), os.Getenv("BITBUCKET_WEBHOOK_SECRET"))
+	if token := first(cfg.Bitbucket.Token, "BITBUCKET_TOKEN"); token != "" {
+		bb, err := bitbucket.New(first(cfg.Bitbucket.Username, "BITBUCKET_USERNAME"), token, first(cfg.Bitbucket.WebhookSecret, "BITBUCKET_WEBHOOK_SECRET"))
 		if err != nil {
 			log.Fatal(err)
 		}
 		forges["bitbucket"] = bb
 		log.Printf("bitbucket: webhook at %s/hooks/bitbucket", publicURL)
-		if id, secret := os.Getenv("BITBUCKET_CLIENT_ID"), os.Getenv("BITBUCKET_CLIENT_SECRET"); id != "" || secret != "" {
+		if id, secret := first(cfg.Bitbucket.ClientID, "BITBUCKET_CLIENT_ID"), first(cfg.Bitbucket.ClientSecret, "BITBUCKET_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
-				log.Fatal("BITBUCKET_CLIENT_ID and BITBUCKET_CLIENT_SECRET go together")
+				log.Fatal("bitbucket client_id and client_secret go together")
 			}
 			bb.EnableLogin(id, secret)
 			logins["bitbucket"] = bb
