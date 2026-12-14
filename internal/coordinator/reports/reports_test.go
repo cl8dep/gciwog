@@ -71,3 +71,35 @@ func TestForUnknown(t *testing.T) {
 		t.Error("sast should not have a parser yet")
 	}
 }
+
+func TestParserNames(t *testing.T) {
+	for _, name := range []string{"junit", "terraform"} {
+		p := For(name)
+		if p == nil {
+			t.Fatalf("For(%q) returned nil", name)
+		}
+		if p.Name() != name {
+			t.Errorf("Name() = %q, want %q", p.Name(), name)
+		}
+	}
+}
+
+func TestTerraformParser(t *testing.T) {
+	p := For("terraform")
+	if p == nil {
+		t.Fatal("For(terraform) returned nil")
+	}
+
+	input := `{"format_version":"1.2","resource_changes":[{"address":"aws_s3_bucket.b","type":"aws_s3_bucket","change":{"actions":["create"]}}]}`
+	data, err := p.Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map, got %T", data)
+	}
+	if m["format_version"] != "1.2" {
+		t.Errorf("format_version: %v", m["format_version"])
+	}
+}
