@@ -103,8 +103,10 @@ watch(() => p.value?.id, async (pid) => {
     junitReports.value = {};
   }
   try {
-    const data = await get<Record<string, unknown>>(`/pipelines/${pid}/report/terraform`);
-    terraformReport.value = data;
+    const data = await get<Record<string, Record<string, unknown>>>(`/pipelines/${pid}/report/terraform`);
+    // API returns { jobId: plan }; show the last job's plan
+    const plans = Object.values(data);
+    terraformReport.value = plans.length ? plans[plans.length - 1] : null;
   } catch {
     // no terraform report for this pipeline
   }
