@@ -17,8 +17,9 @@ function actionLabel(a: string) {
 
 function segs(c: ResourceChange): Seg[] {
   const out: Seg[] = []
-  out.push({ cls: 'line-comment',  text: `# ${c.address} ${actionLabel(c.action)}\n` })
-  out.push({ cls: 'line-resource', text: `resource "${c.type}" "${c.name}" {\n` })
+  const blockCls = c.action === 'create' ? 'line-add' : c.action === 'delete' ? 'line-del' : 'line-resource'
+  out.push({ cls: 'line-comment', text: `# ${c.address} ${actionLabel(c.action)}\n` })
+  out.push({ cls: blockCls,       text: `resource "${c.type}" "${c.name}" {\n` })
 
   if (c.action === 'create') {
     for (const [k, v] of Object.entries(c.after ?? {}))
@@ -43,7 +44,7 @@ function segs(c: ResourceChange): Seg[] {
         out.push({ cls: 'line-add', text: `+   ${k} = ${fmt(av)}\n` })
   }
 
-  out.push({ cls: 'line-resource', text: `}\n\n` })
+  out.push({ cls: blockCls, text: `}\n\n` })
   return out
 }
 
