@@ -57,12 +57,12 @@ const BADGE: Record<string, { label: string; cls: string }> = {
 .chevron { font-size: 0.625rem; color: #57606a; }
 .resource-body { padding: 8px 12px; }
 .badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 20px;
   height: 20px;
   border-radius: 10px;
-  text-align: center;
-  line-height: 20px;
   font-weight: 700;
   font-size: 0.75rem;
   flex-shrink: 0;

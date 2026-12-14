@@ -1,59 +1,57 @@
 <script setup lang="ts">
+import { computed, h } from 'vue'
 import type { ResourceChange } from './types'
 
-defineProps<{ changes: ResourceChange[] }>()
+const props = defineProps<{ changes: ResourceChange[] }>()
 
-function entries(obj: Record<string, unknown> | null): [string, unknown][] {
-  return obj ? Object.entries(obj) : []
-}
+type Seg = { cls: string; text: string }
 
-function fmt(v: unknown): string {
-  return JSON.stringify(v) ?? 'null'
-}
+function fmt(v: unknown): string { return JSON.stringify(v) ?? 'null' }
 
-function actionLabel(action: string): string {
-  if (action === 'replace') return 'must be replaced'
-  if (action === 'create') return 'will be created'
-  if (action === 'delete') return 'will be destroyed'
+function actionLabel(a: string) {
+  if (a === 'replace') return 'must be replaced'
+  if (a === 'create')  return 'will be created'
+  if (a === 'delete')  return 'will be destroyed'
   return 'will be updated in-place'
 }
+
+function segs(c: ResourceChange): Seg[] {
+  const out: Seg[] = []
+  out.push({ cls: 'line-comment',  text: `# ${c.address} ${actionLabel(c.action)}\n` })
+  out.push({ cls: 'line-resource', text: `resource "${c.type}" "${c.name}" {\n` })
+
+  if (c.action === 'create') {
+    for (const [k, v] of Object.entries(c.after ?? {}))
+      out.push({ cls: 'line-add', text: `+   ${k} = ${fmt(v)}\n` })
+  } else if (c.action === 'delete') {
+    for (const [k, v] of Object.entries(c.before ?? {}))
+      out.push({ cls: 'line-del', text: `-   ${k} = ${fmt(v)}\n` })
+  } else {
+    for (const [k, bv] of Object.entries(c.before ?? {})) {
+      if (c.after && k in c.after && JSON.stringify(bv) !== JSON.stringify(c.after[k])) {
+        const prefix = c.action === 'replace' ? '-/+' : '~  '
+        const cls    = c.action === 'replace' ? 'line-replace' : 'line-change'
+        out.push({ cls, text: `${prefix} ${k} = ${fmt(bv)} → ${fmt(c.after[k])}\n` })
+      } else if (!c.after || !(k in c.after)) {
+        out.push({ cls: 'line-del',       text: `-   ${k} = ${fmt(bv)}\n` })
+      } else {
+        out.push({ cls: 'line-unchanged', text: `    ${k} = ${fmt(bv)}\n` })
+      }
+    }
+    for (const [k, av] of Object.entries(c.after ?? {}))
+      if (!c.before || !(k in c.before))
+        out.push({ cls: 'line-add', text: `+   ${k} = ${fmt(av)}\n` })
+  }
+
+  out.push({ cls: 'line-resource', text: `}\n\n` })
+  return out
+}
+
+const spans = computed(() => props.changes.flatMap(segs))
 </script>
 
 <template>
-  <pre class="raw-view"><template v-for="c in changes" :key="c.address"><span class="line-comment"># {{ c.address }} {{ actionLabel(c.action) }}
-</span><span class="line-resource">resource "{{ c.type }}" "{{ c.name }}" {
-</span>
-  <template v-if="c.action === 'create'"><template v-for="[k, v] in entries(c.after)" :key="k"><span class="line-add">+   {{ k }} = {{ fmt(v) }}
-</span></template></template>
-  <template v-else-if="c.action === 'delete'"><template v-for="[k, v] in entries(c.before)" :key="k"><span class="line-del">-   {{ k }} = {{ fmt(v) }}
-</span></template></template>
-  <template v-else>
-    <template v-for="[k, bv] in entries(c.before)" :key="k">
-      <template v-if="c.after && k in c.after && JSON.stringify(bv) !== JSON.stringify(c.after[k])">
-        <span :class="c.action === 'replace' ? 'line-replace' : 'line-change'">{{ c.action === 'replace' ? '-/+' : '~  ' }} {{ k }} = {{ fmt(bv) }} → {{ fmt(c.after[k]) }}
-</span>
-      </template>
-      <template v-else-if="!c.after || !(k in c.after)">
-        <span class="line-del">-   {{ k }} = {{ fmt(bv) }}
-</span>
-      </template>
-      <template v-else>
-        <span class="line-unchanged">    {{ k }} = {{ fmt(bv) }}
-</span>
-      </template>
-    </template>
-    <template v-if="c.after">
-      <template v-for="[k, av] in entries(c.after)" :key="k">
-        <template v-if="!c.before || !(k in c.before)">
-          <span class="line-add">+   {{ k }} = {{ fmt(av) }}
-</span>
-        </template>
-      </template>
-    </template>
-  </template>
-<span class="line-resource">}
-
-</span></template></pre>
+  <pre class="raw-view"><span v-for="(s, i) in spans" :key="i" :class="s.cls">{{ s.text }}</span></pre>
 </template>
 
 <style scoped>
