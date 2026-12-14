@@ -11,15 +11,53 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// config is the server's settings file. Secrets stay in environment variables.
+// config is the server's settings file. Each field falls back to its environment
+// variable when empty, so the file and env vars can be mixed freely.
 type config struct {
 	Database     string `yaml:"database"`
 	ArtifactsDir string `yaml:"artifacts_dir"`
+	PublicURL    string `yaml:"public_url"`
 	// Admins are forge logins that see every pipeline and manage runners.
 	Admins    []string `yaml:"admins"`
 	Retention struct {
 		LogsDays int `yaml:"logs_days"` // 0 keeps logs forever
 	} `yaml:"retention"`
+	GitHub    githubConfig    `yaml:"github"`
+	Forgejo   forgejoConfig   `yaml:"forgejo"`
+	Gogs      gogsConfig      `yaml:"gogs"`
+	Bitbucket bitbucketConfig `yaml:"bitbucket"`
+}
+
+type githubConfig struct {
+	AppID         string `yaml:"app_id"`
+	AppKey        string `yaml:"app_key"`
+	WebhookSecret string `yaml:"webhook_secret"`
+	ClientID      string `yaml:"client_id"`
+	ClientSecret  string `yaml:"client_secret"`
+}
+
+type forgejoConfig struct {
+	URL           string `yaml:"url"`
+	WebhookSecret string `yaml:"webhook_secret"`
+	Token         string `yaml:"token"`
+	ClientID      string `yaml:"client_id"`
+	ClientSecret  string `yaml:"client_secret"`
+}
+
+type gogsConfig struct {
+	URL           string `yaml:"url"`
+	WebhookSecret string `yaml:"webhook_secret"`
+	Token         string `yaml:"token"`
+	ClientID      string `yaml:"client_id"`
+	ClientSecret  string `yaml:"client_secret"`
+}
+
+type bitbucketConfig struct {
+	Token         string `yaml:"token"`
+	WebhookSecret string `yaml:"webhook_secret"`
+	Username      string `yaml:"username"`
+	ClientID      string `yaml:"client_id"`
+	ClientSecret  string `yaml:"client_secret"`
 }
 
 func defaultConfig() config {

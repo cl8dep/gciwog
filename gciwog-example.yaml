@@ -1,0 +1,66 @@
+# gciwog configuration file
+# Copy to gciwog.yaml and edit.
+# Each field falls back to its environment variable when empty, so YAML and env vars can be mixed.
+# Unknown keys are an error — typos do not fall back silently.
+
+# URL people and forges use to reach gciwog (webhooks, commit statuses, runner URL).
+# Env: PUBLIC_URL. Defaults to http://localhost:8080.
+public_url: https://ci.example.com
+
+# SQLite file path (created on first start), or a PostgreSQL URL:
+# postgres://user:pass@host:5432/gciwog?sslmode=disable
+# Env: none — database path is not a secret.
+database: data/gciwog.db
+
+# Directory for uploaded job artifacts. Deleted after the job's expire_in (30 days by default).
+artifacts_dir: data/artifacts
+
+retention:
+  # Days to keep job logs after a job finishes. Pipelines and jobs are kept regardless.
+  # 0 keeps logs forever.
+  logs_days: 30
+
+# Forge logins granted full admin access: see every pipeline and manage runners.
+# Requires sign in. At least one admin is recommended.
+admins:
+  - your-forge-login
+
+# ── GitHub ────────────────────────────────────────────────────────────────────
+# Remove this section if not using GitHub. Env vars: GITHUB_APP_ID, GITHUB_APP_KEY,
+# GITHUB_WEBHOOK_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET.
+#github:
+#  app_id: "123456"
+#  app_key: /run/secrets/github-app.pem   # path to the .pem private key file
+#  webhook_secret: ""
+#  client_id: ""      # optional — enables sign in with GitHub
+#  client_secret: ""  # optional
+
+# ── Forgejo / Gitea ───────────────────────────────────────────────────────────
+# Remove this section if not using Forgejo or Gitea. Env vars: FORGEJO_URL,
+# FORGEJO_WEBHOOK_SECRET, FORGEJO_TOKEN, FORGEJO_CLIENT_ID, FORGEJO_CLIENT_SECRET.
+#forgejo:
+#  url: https://forgejo.example.com
+#  webhook_secret: ""
+#  token: ""          # personal access token of the bot account
+#  client_id: ""      # optional — enables sign in
+#  client_secret: ""  # optional
+
+# ── Gogs ──────────────────────────────────────────────────────────────────────
+# Remove this section if not using Gogs. Env vars: GOGS_URL, GOGS_WEBHOOK_SECRET,
+# GOGS_TOKEN, GOGS_CLIENT_ID, GOGS_CLIENT_SECRET.
+#gogs:
+#  url: https://gogs.example.com
+#  webhook_secret: ""
+#  token: ""          # personal access token of the bot account
+#  client_id: ""      # optional — enables sign in
+#  client_secret: ""  # optional
+
+# ── Bitbucket Cloud ───────────────────────────────────────────────────────────
+# Remove this section if not using Bitbucket Cloud. Env vars: BITBUCKET_TOKEN,
+# BITBUCKET_WEBHOOK_SECRET, BITBUCKET_USERNAME, BITBUCKET_CLIENT_ID, BITBUCKET_CLIENT_SECRET.
+#bitbucket:
+#  token: ""          # repository or workspace access token
+#  webhook_secret: ""
+#  username: ""       # optional — Atlassian username for workspace token auth
+#  client_id: ""      # optional — enables sign in
+#  client_secret: ""  # optional
