@@ -45,8 +45,8 @@ A single Go binary that:
 |-------|--------|
 | <img src="https://github.githubassets.com/favicons/favicon.svg" width="16" alt=""> **GitHub** | ✅ Supported |
 | <img src="https://forgejo.org/favicon.ico" width="16" alt=""> **Forgejo** | ✅ Supported |
-| <img src="https://about.gitea.com/favicon.ico" width="16" alt=""> **Gitea** | ✅ Supported |
-| <img src="https://gogs.io/img/favicon.png" width="16" alt=""> **Gogs** | ✅ Supported |
+| <img src="https://gitea.com/favicon.ico" width="16" alt=""> **Gitea** | ✅ Supported |
+| <img src="https://gogs.io/mintlify-assets/_mintlify/favicons/unknwon/QW55vOu9whFz9uXZ/_generated/favicon-dark/android-chrome-192x192.png" width="16" alt=""> **Gogs** | ✅ Supported |
 | <img src="https://bitbucket.org/favicon.ico" width="16" alt=""> **Bitbucket Cloud** | ✅ Supported |
 
 > The logos and names GitHub, Forgejo, Gitea, Gogs, and Bitbucket belong to their respective owners and are used here only for identification. Their use does not imply endorsement.
