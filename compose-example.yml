@@ -14,6 +14,10 @@ services:
       # GitHub App private key — remove if not using GitHub.
       # Point gciwog.yaml's github.app_key to /run/secrets/github-app.pem.
       # - ./github-app.pem:/run/secrets/github-app.pem:ro
+    # Needed on Linux so gciwog can reach a forge running on the host (e.g. forgejo.url: http://host.docker.internal:3000).
+    # On macOS host.docker.internal resolves automatically; remove this block if the forge is on a remote server.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
 volumes:
   gciwog-data:
