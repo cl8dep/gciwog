@@ -39,6 +39,21 @@ export interface JUnitSuite {
   duration: number; cases: JUnitCase[]
 }
 
+export interface Delivery {
+  id: number;
+  received_at: string;
+  forge: string;
+  repo: string;
+  event: string;
+  ref: string;
+  sha: string;
+  status: 'accepted' | 'rejected' | 'ignored';
+  pipeline_id?: number;
+  error?: string;
+  headers?: string;
+  payload?: string;
+}
+
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);
