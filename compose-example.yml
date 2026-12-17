@@ -1,5 +1,5 @@
-# gciwog + gitlab-runner stack
-# Copy to compose.yml and edit gciwog.yaml for your forge(s).
+# gciwog stack
+# Copy to compose.yml, edit gciwog.yaml, then run docker compose up -d.
 # See gciwog-example.yaml for all configuration options.
 
 services:
@@ -13,15 +13,7 @@ services:
       - ./gciwog.yaml:/data/gciwog.yaml:ro
       # GitHub App private key — remove if not using GitHub.
       # Point gciwog.yaml's github.app_key to /run/secrets/github-app.pem.
-      - ./app.private-key.pem:/run/secrets/github-app.pem:ro
-
-  runner:
-    image: gitlab/gitlab-runner:latest
-    restart: unless-stopped
-    volumes:
-      - runner-config:/etc/gitlab-runner
-      - /var/run/docker.sock:/var/run/docker.sock
+      # - ./github-app.pem:/run/secrets/github-app.pem:ro
 
 volumes:
   gciwog-data:
-  runner-config:
