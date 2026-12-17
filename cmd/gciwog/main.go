@@ -153,9 +153,11 @@ func main() {
 	}
 	if days := cfg.Retention.LogsDays; days > 0 {
 		log.Printf("logs are kept for %d days", days)
-		keep := time.Duration(days) * 24 * time.Hour
-		go expireLogs(srv, keep)
-		go expireDeliveries(srv, keep)
+		go expireLogs(srv, time.Duration(days)*24*time.Hour)
+	}
+	if days := cfg.Retention.DeliveryDays; days > 0 {
+		log.Printf("deliveries are kept for %d days", days)
+		go expireDeliveries(srv, time.Duration(days)*24*time.Hour)
 	}
 	go func() {
 		for range time.Tick(time.Minute) {
