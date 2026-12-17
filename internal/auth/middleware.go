@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -43,13 +42,6 @@ func (a *Auth) origin(r *http.Request) string {
 // user finds who makes r, or returns nil with the status and message to answer with.
 func (a *Auth) user(r *http.Request) (*User, int, string) {
 	if !a.Enabled() {
-		// Anyone reaching the server through a proxy or tunnel is not on this machine.
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ip := net.ParseIP(host)
-		proxied := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("Cf-Connecting-Ip") != ""
-		if ip == nil || !ip.IsLoopback() || proxied {
-			return nil, http.StatusForbidden, "sign in is not set up, so gciwog only answers on this machine"
-		}
 		return &User{Login: "local", Name: "Local", Admin: true, Local: true}, 0, ""
 	}
 	if c, err := r.Cookie(sessionCookie); err == nil {

@@ -1,5 +1,5 @@
 // Package auth signs people in through the forge and decides what they may see and do.
-// Without a forge login it falls back to local mode: only requests from this machine, as admin.
+// Without a forge login it falls back to local mode: all requests are treated as admin.
 package auth
 
 import (

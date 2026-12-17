@@ -142,7 +142,7 @@ func main() {
 	a := auth.New(logins, st, cfg.Admins, publicURL)
 	switch {
 	case !a.Enabled():
-		log.Printf("sign in is not set up: the UI only answers requests from this machine")
+		log.Printf("sign in is not set up: running in open mode, all requests are admin")
 	case len(cfg.Admins) == 0:
 		log.Printf("no admins in the settings: nobody can manage runners")
 	}
