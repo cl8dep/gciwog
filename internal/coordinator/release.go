@@ -2,7 +2,7 @@ package coordinator
 
 import (
 	"fmt"
-	"log"
+	"log/slog"
 
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
@@ -30,7 +30,7 @@ func (s *Server) release(j *pipeline.Job, exitCode int) {
 		return
 	}
 	if err := s.store.AppendTrace(j.ID, len(j.Trace), line); err != nil {
-		log.Printf("job %d: saving log: %v", j.ID, err)
+		slog.Info(fmt.Sprintf("job %d: saving log: %v", j.ID, err))
 	} else {
 		j.Trace = append(j.Trace, line...)
 		s.bcast.notify(j.ID)
@@ -42,6 +42,6 @@ func (s *Server) release(j *pipeline.Job, exitCode int) {
 		changed = s.finish(j, state, reason, exitCode)
 	}
 	s.mu.Unlock()
-	log.Printf("job %d (%s): %s", j.ID, j.Name, msg)
+	slog.Info(fmt.Sprintf("job %d (%s): %s", j.ID, j.Name, msg))
 	s.reportAll(changed)
 }

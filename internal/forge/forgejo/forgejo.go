@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -175,7 +175,7 @@ func (f *Forge) ParseWebhook(r *http.Request) (*forge.Event, error) {
 		if p.HeadCommit.ID != "" && p.HeadCommit.ID != p.After {
 			ev.Sha = p.HeadCommit.ID
 			if msg, err := f.tagMessage(*ev, p.After); err != nil {
-				log.Printf("%s: %s tag %s: %v", f.name, ev.Repo, tag, err)
+				slog.Error(fmt.Sprintf("%s: %s tag %s: %v", f.name, ev.Repo, tag, err))
 			} else {
 				ev.TagMessage = msg
 			}
@@ -228,7 +228,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		return nil, nil
 	}
 	if pr.Head.Repo == nil || pr.Head.Repo.FullName != pr.Base.Repo.FullName {
-		log.Printf("%s: %s#%d comes from a fork, not running it", f.name, pr.Base.Repo.FullName, p.Number)
+		slog.Info(fmt.Sprintf("%s: %s#%d comes from a fork, not running it", f.name, pr.Base.Repo.FullName, p.Number))
 		return nil, nil
 	}
 	mr := &forge.MergeRequest{
@@ -246,7 +246,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url
 	} else {
 		ev.Title = pr.Title
-		log.Printf("%s: %s#%d: %v", f.name, ev.Repo, p.Number, err)
+		slog.Error(fmt.Sprintf("%s: %s#%d: %v", f.name, ev.Repo, p.Number, err))
 	}
 	return ev, nil
 }

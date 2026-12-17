@@ -4,7 +4,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"log"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"gciwog/internal/forge"
@@ -31,7 +32,7 @@ type Sessions interface {
 func (a *Auth) ExpireSessions() {
 	for ; ; time.Sleep(time.Hour) {
 		if err := a.sessions.DeleteExpiredSessions(time.Now()); err != nil {
-			log.Printf("sessions: %v", err)
+			slog.Error(fmt.Sprintf("sessions: %v", err))
 		}
 	}
 }

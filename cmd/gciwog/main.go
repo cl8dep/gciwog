@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ import (
 	"gciwog/internal/forge/forgejo"
 	"gciwog/internal/forge/github"
 	"gciwog/internal/forge/gogs"
+	"gciwog/internal/logger"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
 	"gciwog/internal/ui"
@@ -139,12 +141,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	slog.SetDefault(logger.New(st, logger.ParseLevel(cfg.Logging.Level)))
+
 	a := auth.New(logins, st, cfg.Admins, publicURL)
 	switch {
 	case !a.Enabled():
-		log.Printf("sign in is not set up: running in open mode, all requests are admin")
+		slog.Info("sign in is not set up: running in open mode, all requests are admin")
 	case len(cfg.Admins) == 0:
-		log.Printf("no admins in the settings: nobody can manage runners")
+		slog.Warn("no admins in the settings: nobody can manage runners")
 	}
 	go a.ExpireSessions()
 	srv, err := coordinator.New(coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st})
@@ -152,12 +156,16 @@ func main() {
 		log.Fatal(err)
 	}
 	if days := cfg.Retention.LogsDays; days > 0 {
-		log.Printf("logs are kept for %d days", days)
+		slog.Info(fmt.Sprintf("logs are kept for %d days", days))
 		go expireLogs(srv, time.Duration(days)*24*time.Hour)
 	}
 	if days := cfg.Retention.DeliveryDays; days > 0 {
-		log.Printf("deliveries are kept for %d days", days)
+		slog.Info(fmt.Sprintf("deliveries are kept for %d days", days))
 		go expireDeliveries(srv, time.Duration(days)*24*time.Hour)
+	}
+	if days := cfg.Retention.ServerLogDays; days > 0 {
+		slog.Info(fmt.Sprintf("server logs are kept for %d days", days))
+		go expireServerLogs(st, time.Duration(days)*24*time.Hour)
 	}
 	go func() {
 		for range time.Tick(time.Minute) {
@@ -208,7 +216,7 @@ func main() {
 	srv.Routes(rt)
 	api.Routes(rt, st, srv, a)
 	ui.Routes(rt, a)
-	log.Printf("listening on %s, UI at %s", *addr, publicURL)
+	slog.Info(fmt.Sprintf("listening on %s, UI at %s", *addr, publicURL))
 	log.Fatal(http.ListenAndServe(*addr, rt.Handler()))
 }
 
@@ -216,7 +224,7 @@ func main() {
 func expireLogs(srv *coordinator.Server, keep time.Duration) {
 	for {
 		if err := srv.ExpireLogs(time.Now().Add(-keep)); err != nil {
-			log.Printf("log retention: %v", err)
+			slog.Error("log retention", "err", err)
 		}
 		time.Sleep(time.Hour)
 	}
@@ -225,7 +233,16 @@ func expireLogs(srv *coordinator.Server, keep time.Duration) {
 func expireDeliveries(srv *coordinator.Server, keep time.Duration) {
 	for {
 		if err := srv.ExpireDeliveries(time.Now().Add(-keep)); err != nil {
-			log.Printf("delivery retention: %v", err)
+			slog.Error("delivery retention", "err", err)
+		}
+		time.Sleep(time.Hour)
+	}
+}
+
+func expireServerLogs(st *store.Store, keep time.Duration) {
+	for {
+		if err := st.ExpireServerLogs(time.Now().Add(-keep)); err != nil {
+			slog.Error("server log retention", "err", err)
 		}
 		time.Sleep(time.Hour)
 	}

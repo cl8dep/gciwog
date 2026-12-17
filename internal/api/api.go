@@ -58,6 +58,7 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth) {
 	s.pipelineRoutes(g)
 	s.jobRoutes(g)
 	s.deliveryRoutes(g)
+	s.serverLogRoutes(g)
 	s.runnerRoutes(g.Group("/runners", admin))
 	g.GET("/events", s.streamEvents)
 }
