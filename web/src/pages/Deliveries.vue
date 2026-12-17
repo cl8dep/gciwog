@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import { get, HttpError, type Delivery } from '../api.ts';
+import { useRoute } from 'vue-router';
+import { get, list, HttpError, type Delivery } from '../api.ts';
+import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
 import Heading from '../components/Heading.vue';
 import Pager from '../components/Pager.vue';
@@ -9,7 +10,6 @@ import { ago, stamp } from '../format.ts';
 
 const PER_PAGE = 30;
 const route = useRoute();
-const router = useRouter();
 const deliveries = ref<Delivery[]>([]);
 const total = ref(0);
 const error = ref<HttpError | null>(null);
@@ -18,15 +18,15 @@ const selected = ref<Delivery | null>(null);
 
 async function load() {
   try {
-    const page = Number(route.query.page) || 1;
-    const q = new URLSearchParams({ page: String(page), per_page: String(PER_PAGE) });
-    if (route.query.repo) q.set('repo', String(route.query.repo));
-    if (route.query.forge) q.set('forge', String(route.query.forge));
-    const res = await fetch('/api/v1/deliveries?' + q);
-    if (!res.ok) throw new HttpError(res.status, (await res.json()).message);
-    total.value = Number(res.headers.get('X-Total'));
-    const data = await res.json();
-    deliveries.value = data.deliveries ?? [];
+    const params: Record<string, string | number> = {
+      page: Number(route.query.page) || 1,
+      per_page: PER_PAGE,
+    };
+    if (route.query.repo) params.repo = String(route.query.repo);
+    if (route.query.forge) params.forge = String(route.query.forge);
+    const { items, total: t } = await list<Delivery>('/deliveries', params);
+    deliveries.value = items;
+    total.value = t;
     error.value = null;
     loaded.value = true;
   } catch (e) {
@@ -53,7 +53,7 @@ watch(() => route.query, load, { immediate: true });
 <template>
   <Heading title="Webhook Deliveries" />
 
-  <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
+  <Alert v-if="error" variant="danger" title="Could not load deliveries">{{ error.message }}</Alert>
   <Empty v-else-if="loaded && !deliveries.length" title="No deliveries yet">
     Deliveries appear here when gciwog receives a webhook from a forge.
   </Empty>
