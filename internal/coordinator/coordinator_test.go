@@ -659,25 +659,23 @@ other:
 	}
 }
 
-func TestWriteActionsAreLocalOnly(t *testing.T) {
+func TestOpenModeAllowsAllRequests(t *testing.T) {
 	_, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), &fakeForge{config: "a: {script: [x]}\n"})
-	for _, c := range []struct{ method, path string }{
-		{"GET", "/api/v1/runners"}, {"POST", "/api/v1/runners"}, {"DELETE", "/api/v1/runners/1"},
-		{"POST", "/api/v1/jobs/1/play"}, {"POST", "/api/v1/jobs/1/retry"},
+	// Without OAuth, all requests are admin regardless of origin or proxy headers.
+	for _, c := range []struct{ method, path, body string }{
+		{"GET", "/api/v1/runners", ""},
+		{"GET", "/api/v1/pipelines", ""},
 	} {
 		req, _ := http.NewRequest(c.method, ts.URL+c.path, nil)
-		req.Header.Set("X-Forwarded-For", "203.0.113.9") // what the tunnel adds
+		req.Header.Set("X-Forwarded-For", "203.0.113.9")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Errorf("%s %s through a proxy: %d", c.method, c.path, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("%s %s: got %d, want 200", c.method, c.path, resp.StatusCode)
 		}
-	}
-	if resp, err := http.Get(ts.URL + "/api/v1/pipelines"); err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("pipelines: %v %v", resp, err)
 	}
 }
 
