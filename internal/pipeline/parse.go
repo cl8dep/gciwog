@@ -42,11 +42,11 @@ var (
 	topKeys = []string{"stages", "variables", "workflow", "default", "image", "services", "cache", "before_script", "after_script"}
 	jobKeys = []string{"stage", "image", "services", "before_script", "script", "after_script", "variables", "tags",
 		"rules", "only", "except", "when", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
-		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group"}
+		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group", "id_tokens"}
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
 	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
-	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "interruptible"}
+	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "interruptible", "id_tokens"}
 )
 
 // unsupported lists the keys of a mapping that are not in allowed.
@@ -548,6 +548,9 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 		if j.Spec.Timeout, err = Seconds(c.Timeout); err != nil {
 			return nil, fmt.Errorf("timeout: %w", err)
 		}
+	}
+	if j.Spec.IDTokens, err = idTokensSpec(mapGet(n, "id_tokens"), all); err != nil {
+		return nil, fmt.Errorf("id_tokens: %w", err)
 	}
 	if c.Retry != nil {
 		if j.Spec.Retry, err = retrySpec(c.Retry); err != nil {
@@ -1199,3 +1202,49 @@ func checkNeeds(jobs []*Job) error {
 	}
 	return nil
 }
+
+// idTokensSpec reads id_tokens: {NAME: {aud: string or list}}, the audiences of the OIDC token each
+// variable gets.
+func idTokensSpec(n *yaml.Node, vars map[string]string) (map[string][]string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, fmt.Errorf("must be a mapping of variable names")
+	}
+	out := map[string][]string{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		name, t := n.Content[i].Value, n.Content[i+1]
+		if !validVarName(name) {
+			return nil, fmt.Errorf("%q is not a valid variable name", name)
+		}
+		if t.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("%s must be a mapping with aud", name)
+		}
+		if bad := unsupported(t, []string{"aud"}); len(bad) > 0 {
+			return nil, supportedErr(name, bad, []string{"aud"})
+		}
+		var aud []string
+		switch a := mapGet(t, "aud"); {
+		case a == nil:
+		case a.Kind == yaml.ScalarNode:
+			aud = []string{a.Value}
+		default:
+			if err := a.Decode(&aud); err != nil {
+				return nil, fmt.Errorf("%s: aud must be a string or a list of strings", name)
+			}
+		}
+		for k, v := range aud {
+			aud[k] = expand(v, vars)
+		}
+		if len(aud) == 0 || slices.Contains(aud, "") {
+			return nil, fmt.Errorf("%s: aud is required", name)
+		}
+		out[name] = aud
+	}
+	return out, nil
+}
+
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func validVarName(s string) bool { return varName.MatchString(s) }

@@ -384,3 +384,34 @@ func TestForkPolicyRemoveKeepsChildren(t *testing.T) {
 		}
 	}
 }
+
+// Use case: gciwog restarts. Clouds that trust it kept its public key, so the signing key must stay
+// the same, and a different secret_key must not quietly make a new one.
+func TestSigningKeySurvivesRestarts(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "ci.db")
+	key := bytes.Repeat([]byte{7}, 32)
+	open := func(k []byte) *store.Store {
+		s, err := store.Open(dsn, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open(key)
+	first, err := s.SigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = open(key)
+	again, err := s.SigningKey()
+	if err != nil || !again.Equal(first) {
+		t.Fatalf("the key changed after a restart: %v", err)
+	}
+	s.Close()
+	s = open(bytes.Repeat([]byte{8}, 32))
+	defer s.Close()
+	if _, err := s.SigningKey(); err == nil {
+		t.Fatal("another secret_key made a new signing key")
+	}
+}

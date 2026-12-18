@@ -42,7 +42,7 @@ func Open(dsn string, secretKey []byte) (*Store, error) {
 		}
 		sqlDB.SetMaxOpenConns(1) // SQLite has one writer; serializing avoids SQLITE_BUSY
 	}
-	if err := db.AutoMigrate(&pipelineRow{}, &jobRow{}, &traceChunk{}, &Runner{}, &sessionRow{}, &reportRow{}, &Delivery{}, &ServerLog{}, &ScopeVar{}, &ScopeSecret{}, &Org{}, &Repo{}, &Environment{}, &ForkPolicy{}); err != nil {
+	if err := db.AutoMigrate(&pipelineRow{}, &jobRow{}, &traceChunk{}, &Runner{}, &sessionRow{}, &reportRow{}, &Delivery{}, &ServerLog{}, &ScopeVar{}, &ScopeSecret{}, &Org{}, &Repo{}, &Environment{}, &ForkPolicy{}, &SigningKey{}); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
