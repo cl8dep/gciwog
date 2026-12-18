@@ -75,5 +75,5 @@ func (s *Store) UpdateDeliveryPipeline(id, pipelineID int64) {
 }
 
 func (s *Store) ExpireDeliveries(before time.Time) error {
-	return s.db.Where("received_at < ?", before).Delete(&Delivery{}).Error
+	return s.db.Where("received_at < ?", before.UnixMilli()).Delete(&Delivery{}).Error
 }

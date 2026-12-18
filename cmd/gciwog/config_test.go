@@ -16,19 +16,19 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	c, err := loadConfig(filepath.Join(dir, "missing.yaml"), false)
-	if err != nil || c.Database != "data/gciwog.db" || c.Retention.LogsDays != 30 {
+	if err != nil || c.Database != "data/gciwog.db" || c.Retention.RunnerLogDays != 30 {
 		t.Fatalf("defaults: %+v %v", c, err)
 	}
 	if _, err := loadConfig(filepath.Join(dir, "missing.yaml"), true); err == nil {
 		t.Fatal("an explicit missing file must fail")
 	}
 
-	c, err = loadConfig(write("database: /tmp/x.db\nretention:\n  logs_days: 7\n"), true)
-	if err != nil || c.Database != "/tmp/x.db" || c.Retention.LogsDays != 7 {
+	c, err = loadConfig(write("database: /tmp/x.db\nretention:\n  runner_log_days: 7\n"), true)
+	if err != nil || c.Database != "/tmp/x.db" || c.Retention.RunnerLogDays != 7 {
 		t.Fatalf("file: %+v %v", c, err)
 	}
-	c, err = loadConfig(write("retention:\n  logs_days: 0\n"), true)
-	if err != nil || c.Database != "data/gciwog.db" || c.Retention.LogsDays != 0 {
+	c, err = loadConfig(write("retention:\n  runner_log_days: 0\n"), true)
+	if err != nil || c.Database != "data/gciwog.db" || c.Retention.RunnerLogDays != 0 {
 		t.Fatalf("partial file keeps defaults: %+v %v", c, err)
 	}
 	if _, err := loadConfig(write(""), true); err != nil {
@@ -36,8 +36,8 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		"retention:\n  log_days: 7\n":   "field log_days not found",
-		"retention:\n  logs_days: -1\n": "logs_days",
+		"retention:\n  log_days: 7\n":         "field log_days not found",
+		"retention:\n  runner_log_days: -1\n": "runner_log_days",
 	} {
 		if _, err := loadConfig(write(body), true); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want error containing %q", body, err, want)

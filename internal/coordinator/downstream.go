@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -93,7 +93,7 @@ func (s *Server) cancelRedundant(p *pipeline.Pipeline) []change {
 			changed = append(changed, s.settle(q)...)
 		default: // conservative: only while no job that must not be interrupted has started
 			if !slices.ContainsFunc(q.Current(), func(j *pipeline.Job) bool { return !j.Started.IsZero() && !j.Spec.Interruptible }) {
-				log.Printf("pipeline %d is redundant with pipeline %d, canceling it", q.ID, p.ID)
+				slog.Info(fmt.Sprintf("pipeline %d is redundant with pipeline %d, canceling it", q.ID, p.ID))
 				changed = append(changed, s.cancelAll(q)...)
 			}
 		}
@@ -192,7 +192,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 	var changed []change
 	switch {
 	case err != nil:
-		log.Printf("job %d (%s): downstream pipeline: %v", j.ID, j.Name, err)
+		slog.Info(fmt.Sprintf("job %d (%s): downstream pipeline: %v", j.ID, j.Name, err))
 		msg := []byte("Downstream pipeline creation failed: " + err.Error() + "\n")
 		if s.store.AppendTrace(j.ID, len(j.Trace), msg) == nil {
 			j.Trace = append(j.Trace, msg...)
@@ -200,10 +200,10 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		}
 		changed = s.finish(j, pipeline.Failed, "downstream_pipeline_creation_failed", 0)
 	case t.Strategy != "depend":
-		log.Printf("job %d (%s): started pipeline %d", j.ID, j.Name, child.ID)
+		slog.Info(fmt.Sprintf("job %d (%s): started pipeline %d", j.ID, j.Name, child.ID))
 		changed = s.finish(j, pipeline.Success, "", 0)
 	default:
-		log.Printf("job %d (%s): started pipeline %d and waits for it", j.ID, j.Name, child.ID)
+		slog.Info(fmt.Sprintf("job %d (%s): started pipeline %d and waits for it", j.ID, j.Name, child.ID))
 		changed = s.settle(child) // it may be over already, e.g. only manual jobs
 	}
 	s.mu.Unlock()
@@ -241,7 +241,7 @@ func (s *Server) Cancel(id int64) error {
 	changed = append(changed, s.advance(j.Pipeline)...)
 	changed = append(changed, s.settle(j.Pipeline)...)
 	s.mu.Unlock()
-	log.Printf("job %d (%s) canceled", j.ID, j.Name)
+	slog.Info(fmt.Sprintf("job %d (%s) canceled", j.ID, j.Name))
 	s.reportAll(changed)
 	return nil
 }
@@ -257,7 +257,7 @@ func (s *Server) CancelPipeline(id int64) error {
 	}
 	changed := s.cancelAll(p)
 	s.mu.Unlock()
-	log.Printf("pipeline %d canceled", id)
+	slog.Info(fmt.Sprintf("pipeline %d canceled", id))
 	s.reportAll(changed)
 	return nil
 }
@@ -353,7 +353,7 @@ func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
 	i := slices.Index(p.Jobs, j)
 	p.Jobs = slices.Insert(p.Jobs, i+1, n)
 	s.save(j) // after n is in p.Jobs, so the stored pipeline status counts it
-	log.Printf("job %d (%s): retried as job %d, attempt %d", j.ID, j.Name, n.ID, n.Attempt)
+	slog.Info(fmt.Sprintf("job %d (%s): retried as job %d, attempt %d", j.ID, j.Name, n.ID, n.Attempt))
 	return n, nil
 }
 

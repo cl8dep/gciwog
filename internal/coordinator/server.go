@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -186,7 +186,7 @@ func New(o Options) (*Server, error) {
 	for _, p := range ps {
 		p.Forge = s.forges[p.ForgeName]
 		if p.ForgeName != "" && p.Forge == nil {
-			log.Printf("pipeline %d: forge %q is not configured, its jobs will not run", p.ID, p.ForgeName)
+			slog.Info(fmt.Sprintf("pipeline %d: forge %q is not configured, its jobs will not run", p.ID, p.ForgeName))
 		}
 		// A crash may have left a pipeline between saving and sending pending statuses.
 		p.Ready = true
@@ -221,17 +221,17 @@ func New(o Options) (*Server, error) {
 		s.advance(p)
 	}
 	s.mu.Unlock()
-	log.Printf("loaded %d pipelines, %d jobs, %d runners", len(ps), len(s.jobs), len(s.runners))
+	slog.Info(fmt.Sprintf("loaded %d pipelines, %d jobs, %d runners", len(ps), len(s.jobs), len(s.runners)))
 	return s, nil
 }
 
 // save persists a job's state. Call it with the lock held.
 func (s *Server) save(j *pipeline.Job) {
 	if err := s.store.UpdateJob(j); err != nil {
-		log.Printf("job %d: saving state: %v", j.ID, err)
+		slog.Info(fmt.Sprintf("job %d: saving state: %v", j.ID, err))
 	}
 	if err := s.store.UpdatePipelineStatus(j.Pipeline.ID, j.Pipeline.Status()); err != nil {
-		log.Printf("pipeline %d: saving status: %v", j.Pipeline.ID, err)
+		slog.Info(fmt.Sprintf("pipeline %d: saving status: %v", j.Pipeline.ID, err))
 	}
 }
 
@@ -253,7 +253,7 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 			j.Trace, j.LogExpired = nil, true
 			if j.Artifacts != nil {
 				if err := os.RemoveAll(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10))); err != nil {
-					log.Printf("job %d: deleting artifacts: %v", id, err)
+					slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", id, err))
 					continue
 				}
 				j.Artifacts = nil
@@ -262,7 +262,7 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 		}
 	}
 	if len(ids) > 0 {
-		log.Printf("expired the logs of %d jobs finished before %s", len(ids), cutoff.Format(time.DateTime))
+		slog.Info(fmt.Sprintf("expired the logs of %d jobs finished before %s", len(ids), cutoff.Format(time.DateTime)))
 	}
 	return nil
 }
@@ -302,7 +302,7 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	s.pipelines = append(s.pipelines, p)
 	s.pipelinesMap[p.ID] = p
 	s.advance(p) // first-stage manual jobs, and jobs with nothing upstream that do not run
-	log.Printf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error)
+	slog.Info(fmt.Sprintf("pipeline %d: %s@%s %.8s, %d jobs %s", p.ID, p.Event.Repo, p.Event.Ref, p.Event.Sha, len(p.Jobs), p.Error))
 	s.bus.publish("pipeline", pipelineEvent{ID: p.ID, Status: p.Status()})
 	for _, j := range p.Jobs {
 		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: p.ID, Name: j.Name, Status: j.State})
@@ -330,7 +330,7 @@ func (s *Server) webhook(c *gin.Context) {
 
 	ev, err := f.ParseWebhook(r)
 	if err != nil {
-		log.Printf("webhook %s rejected: %v", name, err)
+		slog.Info(fmt.Sprintf("webhook %s rejected: %v", name, err))
 		d.Status = store.DeliveryRejected
 		d.Error = err.Error()
 		s.store.InsertDelivery(d)
@@ -381,13 +381,13 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID in
 	case !ev.Tag: // tags have no merge requests
 		open, err := f.OpenMergeRequests(ev)
 		if err != nil {
-			log.Printf("%s@%s: open merge requests: %v", ev.Repo, ev.Ref, err) // CI_OPEN_MERGE_REQUESTS stays unset
+			slog.Info(fmt.Sprintf("%s@%s: open merge requests: %v", ev.Repo, ev.Ref, err)) // CI_OPEN_MERGE_REQUESTS stays unset
 		}
 		p.Event.OpenMergeRequests = open
 	}
 	data, err := f.ReadFile(ev, ConfigPath)
 	if errors.Is(err, forge.ErrNotFound) {
-		log.Printf("%s@%.8s has no %s, skipping", ev.Repo, ev.Sha, ConfigPath)
+		slog.Info(fmt.Sprintf("%s@%.8s has no %s, skipping", ev.Repo, ev.Sha, ConfigPath))
 		return
 	}
 	if err == nil {
@@ -397,14 +397,14 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID in
 		}
 	}
 	if errors.Is(err, pipeline.ErrFiltered) {
-		log.Printf("%s@%.8s: %v", ev.Repo, ev.Sha, err)
+		slog.Info(fmt.Sprintf("%s@%.8s: %v", ev.Repo, ev.Sha, err))
 		return
 	}
 	if err != nil {
 		p.Error = err.Error()
 	}
 	if err := s.launch(p); err != nil {
-		log.Printf("%s@%.8s: %v", ev.Repo, ev.Sha, err)
+		slog.Info(fmt.Sprintf("%s@%.8s: %v", ev.Repo, ev.Sha, err))
 		return
 	}
 	s.store.UpdateDeliveryPipeline(deliveryID, p.ID)
@@ -566,14 +566,14 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	retried := false
 	if state == pipeline.Failed && autoRetry(j) {
 		if n, err := s.retry(j); err != nil {
-			log.Printf("job %d: retry: %v", j.ID, err)
+			slog.Info(fmt.Sprintf("job %d: retry: %v", j.ID, err))
 		} else {
 			out = append(out, change{n, pipeline.Pending})
 			retried = true
 		}
 	}
 	if state == pipeline.Failed && !retried && !j.Warning() && j.Pipeline.AutoCancel.OnJobFailure == "all" {
-		log.Printf("job %d (%s) failed, canceling pipeline %d (auto_cancel:on_job_failure)", j.ID, j.Name, j.Pipeline.ID)
+		slog.Info(fmt.Sprintf("job %d (%s) failed, canceling pipeline %d (auto_cancel:on_job_failure)", j.ID, j.Name, j.Pipeline.ID))
 		out = append(out, s.cancelAll(j.Pipeline)...)
 	}
 	out = append(out, s.advance(j.Pipeline)...)
@@ -592,7 +592,7 @@ func (s *Server) Play(id int64) error {
 	s.save(j)
 	pid, pstatus := j.Pipeline.ID, j.Pipeline.Status()
 	s.mu.Unlock()
-	log.Printf("job %d (%s) started by hand", j.ID, j.Name)
+	slog.Info(fmt.Sprintf("job %d (%s) started by hand", j.ID, j.Name))
 	s.report(j, pipeline.Pending)
 	s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: pid, Name: j.Name, Status: pipeline.Pending})
 	s.bus.publish("pipeline", pipelineEvent{ID: pid, Status: pstatus})
@@ -612,7 +612,7 @@ func (s *Server) FailLostJobs() {
 		}
 		switch j.State {
 		case pipeline.Running:
-			log.Printf("job %d (%s): no news from its runner for %s, failing it", j.ID, j.Name, LostAfter)
+			slog.Info(fmt.Sprintf("job %d (%s): no news from its runner for %s, failing it", j.ID, j.Name, LostAfter))
 			out = append(out, s.finish(j, pipeline.Failed, "stuck_or_timeout_failure", 0)...)
 		case pipeline.Canceling:
 			out = append(out, s.finish(j, pipeline.Canceled, "", 0)...)
@@ -632,7 +632,7 @@ func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (sto
 		return store.Runner{}, "", err
 	}
 	s.runners[r.TokenHash] = r
-	log.Printf("runner %d (%s) created", r.ID, r.Name)
+	slog.Info(fmt.Sprintf("runner %d (%s) created", r.ID, r.Name))
 	return *r, token, nil
 }
 
@@ -646,7 +646,7 @@ func (s *Server) DeleteRunner(id int64) error {
 				return err
 			}
 			delete(s.runners, h)
-			log.Printf("runner %d (%s) deleted", r.ID, r.Name)
+			slog.Info(fmt.Sprintf("runner %d (%s) deleted", r.ID, r.Name))
 			return nil
 		}
 	}
@@ -708,7 +708,7 @@ func (s *Server) setStatus(p *pipeline.Pipeline, st forge.Status) {
 				return
 			}
 		}
-		log.Printf("pipeline %d: status %s=%s failed after 3 attempts", p.ID, st.Context, st.State)
+		slog.Info(fmt.Sprintf("pipeline %d: status %s=%s failed after 3 attempts", p.ID, st.Context, st.State))
 	}()
 }
 

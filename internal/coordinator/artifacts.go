@@ -3,8 +3,9 @@ package coordinator
 import (
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -102,7 +103,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 				http.Error(w, "413 Request Entity Too Large", http.StatusRequestEntityTooLarge)
 				return
 			}
-			log.Printf("job %d: saving artifact %s: %v", j.ID, a.Type, err)
+			slog.Info(fmt.Sprintf("job %d: saving artifact %s: %v", j.ID, a.Type, err))
 			http.Error(w, "storage error", http.StatusInternalServerError)
 			return
 		}
@@ -118,23 +119,23 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		jobID := j.ID
 		s.save(j)
 		s.mu.Unlock()
-		log.Printf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size)
+		slog.Info(fmt.Sprintf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size))
 
 		if p := reports.For(a.Type); p != nil {
 			go func() {
 				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), p.Name()))
 				if err != nil {
-					log.Printf("job %d: open report %s: %v", jobID, a.Type, err)
+					slog.Info(fmt.Sprintf("job %d: open report %s: %v", jobID, a.Type, err))
 					return
 				}
 				defer f.Close()
 				data, err := p.Parse(f)
 				if err != nil {
-					log.Printf("job %d: parse report %s: %v", jobID, a.Type, err)
+					slog.Info(fmt.Sprintf("job %d: parse report %s: %v", jobID, a.Type, err))
 					return
 				}
 				if err := s.store.InsertReport(jobID, a.Type, data); err != nil {
-					log.Printf("job %d: save report %s: %v", jobID, a.Type, err)
+					slog.Info(fmt.Sprintf("job %d: save report %s: %v", jobID, a.Type, err))
 				}
 			}()
 		}
@@ -214,7 +215,7 @@ func (s *Server) ExpireArtifacts(now time.Time) {
 				continue
 			}
 			if err := os.Remove(filepath.Join(s.artifactsDir, strconv.FormatInt(j.ID, 10), a.Type)); err != nil && !os.IsNotExist(err) {
-				log.Printf("job %d: deleting artifact %s: %v", j.ID, a.Type, err)
+				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", j.ID, a.Type, err))
 				kept = append(kept, a)
 			}
 		}

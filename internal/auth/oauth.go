@@ -3,7 +3,8 @@ package auth
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"sort"
@@ -65,13 +66,13 @@ func (a *Auth) Routes(rt gin.IRouter) {
 		http.SetCookie(w, a.cookie(stateCookie, "", -1))
 		u, err := login.Login(r.URL.Query().Get("code"), a.publicURL+"/auth/callback")
 		if err != nil {
-			log.Printf("sign in: %v", err)
+			slog.Error(fmt.Sprintf("sign in: %v", err))
 			http.Error(w, "sign in failed", http.StatusBadGateway)
 			return
 		}
 		// Any forge account can authorize the App; only those with something to see get a session.
 		if len(u.Repos) == 0 && !slices.Contains(a.admins, u.Login) {
-			log.Printf("sign in: %s has no repositories on %s, refused", u.Login, provider)
+			slog.Info(fmt.Sprintf("sign in: %s has no repositories on %s, refused", u.Login, provider))
 			http.Error(w, u.Login+" has no access to a repository with gciwog installed. Ask the repository's owner for access.", http.StatusForbidden)
 			return
 		}
@@ -80,7 +81,7 @@ func (a *Auth) Routes(rt gin.IRouter) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		log.Printf("sign in: %s via %s, %d repositories", u.Login, provider, len(u.Repos))
+		slog.Info(fmt.Sprintf("sign in: %s via %s, %d repositories", u.Login, provider, len(u.Repos)))
 		http.SetCookie(w, a.cookie(sessionCookie, token, sessionTTL))
 		http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 	})

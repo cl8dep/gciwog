@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"regexp"
@@ -236,7 +236,7 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 	rn.IP = clientIP(r)
 	if persist {
 		if err := s.store.UpdateRunnerContact(rn); err != nil {
-			log.Printf("runner %d: saving contact: %v", rn.ID, err)
+			slog.Info(fmt.Sprintf("runner %d: saving contact: %v", rn.ID, err))
 		}
 		s.bus.publish("runner", runnerEvent{ID: rn.ID, Name: rn.Name, LastContact: rn.Contacted.UTC().Format(time.RFC3339)})
 	}
@@ -325,7 +325,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		if p.Forge != nil {
 			var err error
 			if cloneURL, err = p.Forge.CloneURL(p.Event); err != nil {
-				log.Printf("job %d: clone URL: %v; back to pending", j.ID, err)
+				slog.Info(fmt.Sprintf("job %d: clone URL: %v; back to pending", j.ID, err))
 				s.mu.Lock()
 				j.State, j.Started, j.RunnerID = pipeline.Pending, time.Time{}, 0
 				s.save(j)
@@ -337,7 +337,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		s.mu.Lock()
 		body := s.payload(j, rn, cloneURL)
 		s.mu.Unlock()
-		log.Printf("job %d (%s) -> runner %d (%s)", j.ID, j.Name, rn.ID, rn.Name)
+		slog.Info(fmt.Sprintf("job %d (%s) -> runner %d (%s)", j.ID, j.Name, rn.ID, rn.Name))
 		s.report(j, pipeline.Running)
 		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: j.Pipeline.ID, Name: j.Name, Status: pipeline.Running})
 		w.Header().Set("Content-Type", "application/json")
@@ -377,7 +377,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			return
 		}
 		if err := s.store.AppendTrace(j.ID, start, buf); err != nil {
-			log.Printf("job %d: saving log: %v", j.ID, err)
+			slog.Info(fmt.Sprintf("job %d: saving log: %v", j.ID, err))
 			http.Error(w, "storage error", http.StatusInternalServerError)
 			return
 		}
@@ -429,7 +429,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		if !finished {
 			return
 		}
-		log.Printf("job %d (%s) finished: %s %s (exit %d)", j.ID, j.Name, j.State, j.FailureReason, req.ExitCode)
+		slog.Info(fmt.Sprintf("job %d (%s) finished: %s %s (exit %d)", j.ID, j.Name, j.State, j.FailureReason, req.ExitCode))
 		s.reportAll(changed)
 	})
 

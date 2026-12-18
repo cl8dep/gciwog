@@ -54,6 +54,14 @@ export interface Delivery {
   payload?: string;
 }
 
+export interface ServerLog {
+  id: number;
+  logged_at: string;
+  level: string;
+  msg: string;
+  fields?: string;
+}
+
 export class HttpError extends Error {
   constructor(public status: number, message: string) {
     super(message);

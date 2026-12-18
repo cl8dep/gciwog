@@ -16,7 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -231,7 +231,7 @@ func (g *App) ParseWebhook(r *http.Request) (*forge.Event, error) {
 		if p.HeadCommit.ID != "" && p.HeadCommit.ID != p.After {
 			ev.Sha = p.HeadCommit.ID
 			if msg, err := g.tagMessage(*ev, p.After); err != nil {
-				log.Printf("github: %s tag %s: %v", ev.Repo, tag, err) // CI_COMMIT_TAG_MESSAGE stays empty
+				slog.Error(fmt.Sprintf("github: %s tag %s: %v", ev.Repo, tag, err)) // CI_COMMIT_TAG_MESSAGE stays empty
 			} else {
 				ev.TagMessage = msg
 			}
@@ -348,7 +348,7 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 	}
 	// A fork's code would run with the installation's token, which reaches more than the fork.
 	if pr.Head.Repo == nil || pr.Head.Repo.FullName != pr.Base.Repo.FullName {
-		log.Printf("github: %s#%d comes from a fork, not running it", pr.Base.Repo.FullName, p.Number)
+		slog.Info(fmt.Sprintf("github: %s#%d comes from a fork, not running it", pr.Base.Repo.FullName, p.Number))
 		return nil, nil
 	}
 	mr := &forge.MergeRequest{IID: p.Number, Title: pr.Title, URL: pr.HTMLURL, TargetBranch: pr.Base.Ref, TargetSha: pr.Base.Sha, Draft: pr.Draft}
@@ -362,7 +362,7 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url
 	} else {
 		ev.Title = pr.Title
-		log.Printf("github: %s#%d: %v", ev.Repo, p.Number, err)
+		slog.Error(fmt.Sprintf("github: %s#%d: %v", ev.Repo, p.Number, err))
 	}
 	return &ev, nil
 }
@@ -642,7 +642,7 @@ func (g *App) Login(code, redirect string) (forge.User, error) {
 	}
 	// Revoke the user token — it was needed only to list repos above.
 	if err := g.revokeToken(tok.AccessToken); err != nil {
-		log.Printf("github: revoking user token: %v", err)
+		slog.Error(fmt.Sprintf("github: revoking user token: %v", err))
 	}
 	return u, nil
 }

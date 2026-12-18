@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -262,7 +262,7 @@ func (f *Forge) parsePR(body []byte) (*forge.Event, error) {
 	}
 	pr := p.PullRequest
 	if pr.Source.Repository.FullName != p.Repository.FullName {
-		log.Printf("bitbucket: %s#%d comes from a fork, not running it", p.Repository.FullName, pr.ID)
+		slog.Info(fmt.Sprintf("bitbucket: %s#%d comes from a fork, not running it", p.Repository.FullName, pr.ID))
 		return nil, nil
 	}
 	return &forge.Event{
