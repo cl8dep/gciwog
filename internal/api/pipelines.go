@@ -18,6 +18,7 @@ func (s *server) pipelineRoutes(g gin.IRouter) {
 	g.GET("/pipelines/:id", s.getPipeline)
 	g.GET("/pipelines/:id/report/:type", s.getPipelineReport)
 	g.POST("/pipelines/:id/cancel", s.cancelPipeline)
+	g.POST("/pipelines/:id/approve", s.approvePipeline)
 }
 
 type listPipelinesQuery struct {
@@ -144,6 +145,32 @@ func (s *server) cancelPipeline(c *gin.Context) {
 		return
 	}
 	if err := s.ctl.CancelPipeline(pid); err != nil {
+		fail(c, http.StatusConflict, err.Error())
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// approvePipeline godoc
+// @Summary Run a pipeline from a fork that waits for approval
+// @Description Reads the fork's .gitlab-ci.yml and starts its jobs, with the admin's variables and secrets. Needs write access.
+// @Tags    pipelines
+// @Param   id path int true "Pipeline ID"
+// @Success 204
+// @Failure 403 {object} Error
+// @Failure 404 {object} Error
+// @Failure 409 {object} Error "The pipeline is not waiting for approval"
+// @Router  /pipelines/{id}/approve [post]
+func (s *server) approvePipeline(c *gin.Context) {
+	pid, ok := id(c)
+	if !ok {
+		return
+	}
+	if _, err := s.pipeline(c, pid, forge.Write); err != nil {
+		respond(c, err)
+		return
+	}
+	if err := s.ctl.Approve(pid); err != nil {
 		fail(c, http.StatusConflict, err.Error())
 		return
 	}

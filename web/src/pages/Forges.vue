@@ -51,7 +51,7 @@ load();
         </td>
         <td role="cell" data-label="Actions">
           <div class="gl-flex gl-justify-end gl-gap-2">
-            <RouterLink :to="`/admin/forges/${f.id}/variables`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Variables</span></RouterLink>
+            <RouterLink :to="`/admin/forges/${f.id}/settings`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Settings</span></RouterLink>
             <RouterLink :to="`/admin/orgs?forge=${f.id}`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Organizations</span></RouterLink>
           </div>
         </td>

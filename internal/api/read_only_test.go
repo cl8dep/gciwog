@@ -35,7 +35,7 @@ func TestReadOnly(t *testing.T) {
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	e := &env{t, srv, st, ts.URL}
 	e.add("acme/app", "main", false, twoStages)
-	st.RegisterRepo("fake", "acme", "app")
+	st.RegisterRepo("fake", "acme", "app", "")
 
 	var u api.User
 	e.do(nil, "GET", "/api/v1/user", "", &u)

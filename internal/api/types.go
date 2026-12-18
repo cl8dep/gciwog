@@ -52,6 +52,8 @@ type Pipeline struct {
 	Finished     *time.Time    `json:"finished,omitempty"`
 	Duration     float64       `json:"duration"` // Seconds the jobs ran, wall clock
 	MergeRequest *MergeRequest `json:"merge_request,omitempty"`
+	Fork         string        `json:"fork,omitempty"`     // Source repository of a merge request from a fork
+	Approval     string        `json:"approval,omitempty"` // waiting or approved, for a pipeline from a fork that needed it
 	JobCount     int           `json:"job_count"`
 	Stages       []Stage       `json:"stages"`
 }
@@ -178,6 +180,7 @@ func toPipeline(p *pipeline.Pipeline) Pipeline {
 		ID: p.ID, Title: title(p), Status: p.Status(), Repo: p.Event.Repo, Ref: p.Event.Ref, Tag: p.Event.Tag,
 		Sha: p.Event.Sha, CommitURL: p.Event.CommitURL, Source: p.Source, Forge: p.ForgeName,
 		Error: p.Error, Created: p.Created, Finished: timePtr(end), Duration: took(start, end), JobCount: len(p.Jobs),
+		Fork: p.Event.Fork, Approval: p.Approval,
 		Stages: []Stage{},
 	}
 	if a := p.Event.Author; a != nil {

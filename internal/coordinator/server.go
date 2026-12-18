@@ -288,17 +288,8 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	defer s.mu.Unlock()
 	s.lastPipelineID++
 	p.ID = s.lastPipelineID
-	nextID := s.lastJobID
-	for _, j := range p.Jobs {
-		nextID++
-		j.ID, j.Token, j.Pipeline = nextID, randToken(), p
-	}
-	if err := s.store.InsertPipeline(p); err != nil {
+	if err := s.addJobs(p, s.store.InsertPipeline); err != nil {
 		return fmt.Errorf("saving pipeline: %w", err)
-	}
-	s.lastJobID = nextID
-	for _, j := range p.Jobs {
-		s.jobs[j.ID] = j
 	}
 	s.pipelines = append(s.pipelines, p)
 	s.pipelinesMap[p.ID] = p
@@ -307,6 +298,23 @@ func (s *Server) Add(p *pipeline.Pipeline) error {
 	s.bus.publish("pipeline", pipelineEvent{ID: p.ID, Status: p.Status()})
 	for _, j := range p.Jobs {
 		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: p.ID, Name: j.Name, Status: j.State})
+	}
+	return nil
+}
+
+// addJobs numbers p's jobs, saves p with them, and indexes them once saved. Call it with the lock held.
+func (s *Server) addJobs(p *pipeline.Pipeline, save func(*pipeline.Pipeline) error) error {
+	nextID := s.lastJobID
+	for _, j := range p.Jobs {
+		nextID++
+		j.ID, j.Token, j.Pipeline = nextID, randToken(), p
+	}
+	if err := save(p); err != nil {
+		return err
+	}
+	s.lastJobID = nextID
+	for _, j := range p.Jobs {
+		s.jobs[j.ID] = j
 	}
 	return nil
 }
@@ -388,6 +396,9 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID in
 			slog.Info(fmt.Sprintf("%s@%s: open merge requests: %v", ev.Repo, ev.Ref, err)) // CI_OPEN_MERGE_REQUESTS stays unset
 		}
 		p.Event.OpenMergeRequests = open
+	}
+	if ev.Fork != "" && !s.forkAllowed(p, deliveryID) {
+		return
 	}
 	data, err := f.ReadFile(ev, ConfigPath)
 	if errors.Is(err, forge.ErrNotFound) {

@@ -6,13 +6,14 @@ import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
 import Icon from '../components/Icon.vue';
 import VarModal, { type VarModalState } from '../components/VarModal.vue';
+import ForkPolicy from '../components/ForkPolicy.vue';
 
 const route = useRoute();
 const forge = computed(() => String(route.query.forge ?? ''));
 const org = computed(() => String(route.query.org ?? ''));
 const repo = computed(() => String(route.query.repo ?? ''));
 
-const tab = ref<'variables' | 'environments'>('variables');
+const tab = ref<'variables' | 'environments' | 'settings'>('variables');
 
 // — Variables & Secrets —
 const vars = ref<ScopeVar[]>([]);
@@ -207,7 +208,7 @@ function toggleEnv(id: number) {
   <div class="gl-mb-6" style="border-bottom:2px solid #dcdcde">
     <nav class="gl-flex" aria-label="Repository settings tabs">
       <button
-        v-for="t in [{ key: 'variables', label: 'Variables', disabled: false }, { key: 'environments', label: 'Environments', disabled: false }]"
+        v-for="t in [{ key: 'variables', label: 'Variables', disabled: false }, { key: 'environments', label: 'Environments', disabled: false }, { key: 'settings', label: 'Settings', disabled: false }]"
         :key="t.key"
         class="gl-px-4 gl-py-3 gl-bg-transparent gl-border-0 gl-text-sm"
         :style="tab === t.key
@@ -343,6 +344,8 @@ function toggleEnv(id: number) {
       </div>
     </template>
   </template>
+
+  <ForkPolicy v-if="tab === 'settings'" :forge="forge" :org="org" :repo="repo" />
 
   <!-- Environments tab -->
   <template v-if="tab === 'environments'">
