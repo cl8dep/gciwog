@@ -41,8 +41,6 @@ export function long(sec: number): string {
   return parts.length ? parts.join(' ') : '0 seconds';
 }
 
-// forgeIcon names the sprite icon of a forge; local pipelines and forges without one get a generic repository.
-export const forgeIcon = (forge?: string) => (forge && ['github', 'gitea', 'bitbucket'].includes(forge) ? forge : 'repository');
 
 export const label = (status: string) => (status === 'success' ? 'Passed' : status[0].toUpperCase() + status.slice(1));
 export const short = (sha: string) => sha.slice(0, 8);

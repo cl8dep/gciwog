@@ -10,7 +10,8 @@ import Icon from '../components/Icon.vue';
 import Pager from '../components/Pager.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
-import { ago, forgeIcon, hms, label, stamp } from '../format.ts';
+import { ago, hms, label, stamp } from '../format.ts';
+import RepoName from '../components/RepoName.vue';
 import { useEvents } from '../useEvents.ts';
 
 const PER_PAGE = 20;
@@ -115,10 +116,7 @@ useEvents('pipeline', (data) => {
           </div>
         </td>
         <td role="cell" class="!gl-border-none" data-label="Repository">
-          <div class="gl-flex gl-items-center gl-gap-2 gl-min-w-0" :title="p.forge ? `${p.repo} on ${p.forge}` : p.repo">
-            <Icon :name="forgeIcon(p.forge)" cls="s16 gl-fill-icon-subtle gl-shrink-0" />
-            <span class="gl-truncate">{{ p.repo }}</span>
-          </div>
+          <RepoName :forge="p.forge" :repo="p.repo" />
         </td>
         <td role="cell" class="!gl-border-none @max-md/panel:!gl-hidden" data-label="Created by">
           <div><div v-if="p.author" class="pipeline-triggerer gl-ml-3"><Avatar :author="p.author" :size="32" /></div></div>

@@ -56,6 +56,6 @@ useEvents('job', async (data) => {
   <Tabs param="scope" :tabs="[['all', 'All'], ['pending', 'Pending'], ['running', 'Running'], ['finished', 'Finished']]" :count="loaded ? total : undefined" />
   <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
   <Empty v-else-if="loaded && !jobs.length" title="No jobs yet" />
-  <JobTable v-else-if="loaded" :rows="rows" />
+  <JobTable v-else-if="loaded" :rows="rows" show-repo />
   <Pager :total="total" :per-page="PER_PAGE" />
 </template>

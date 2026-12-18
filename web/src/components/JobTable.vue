@@ -4,9 +4,11 @@ import { ago, hms, stamp, words } from '../format.ts';
 import Avatar from './Avatar.vue';
 import CiIcon from './CiIcon.vue';
 import Icon from './Icon.vue';
+import RepoName from './RepoName.vue';
 import Sha from './Sha.vue';
 
-defineProps<{ rows: { job: Job; pipeline: Pipeline }[] }>();
+// showRepo adds a Repository column for lists that span repositories.
+defineProps<{ rows: { job: Job; pipeline: Pipeline }[]; showRepo?: boolean }>();
 </script>
 
 <template>
@@ -16,6 +18,7 @@ defineProps<{ rows: { job: Job; pipeline: Pipeline }[] }>();
         <th role="columnheader"><div class="gl-flex"><span>Status</span></div></th>
         <th role="columnheader"><div class="gl-flex"><span>Job</span></div></th>
         <th role="columnheader"><div class="gl-flex"><span>Pipeline</span></div></th>
+        <th v-if="showRepo" role="columnheader"><div class="gl-flex"><span>Repository</span></div></th>
         <th role="columnheader"><div class="gl-flex"><span>Image</span></div></th>
       </tr>
     </thead>
@@ -60,6 +63,7 @@ defineProps<{ rows: { job: Job; pipeline: Pipeline }[] }>();
             <div class="gl-mt-1 gl-truncate gl-text-sm gl-text-subtle"><span>Stage: {{ j.stage }}</span></div>
           </div>
         </td>
+        <td v-if="showRepo" role="cell" data-label="Repository"><RepoName :forge="p.forge" :repo="p.repo" /></td>
         <td role="cell" data-label="Image"><div class="gl-truncate gl-font-monospace gl-text-sm gl-text-subtle">{{ j.image }}</div></td>
       </tr>
     </tbody>
