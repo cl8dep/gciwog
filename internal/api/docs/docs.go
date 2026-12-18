@@ -381,6 +381,50 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "description": "Starts a pipeline for a branch or tag with CI_PIPELINE_SOURCE=web. Its variables override\nthe file's and the admin-defined ones.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "pipelines"
+                ],
+                "summary": "Run a pipeline by hand",
+                "parameters": [
+                    {
+                        "description": "What to run",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.RunRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PipelineRef"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Needs write access to the repository",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
             }
         },
         "/pipelines/{id}": {
@@ -450,6 +494,91 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "The pipeline is not running",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/run/repos": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "pipelines"
+                ],
+                "summary": "List the repositories the user can run pipelines in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.RunRepo"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/run/variables": {
+            "get": {
+                "description": "The top-level variables of .gitlab-ci.yml at ref that have a description, with their options.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "pipelines"
+                ],
+                "summary": "Get the variables the run pipeline form prefills",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "owner/name",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Branch or tag; empty: the default branch",
+                        "name": "ref",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "ref is a tag",
+                        "name": "tag",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.RunVariable"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Needs write access to the repository",
                         "schema": {
                             "$ref": "#/definitions/api.Error"
                         }
@@ -1066,6 +1195,75 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.RunRepo": {
+            "type": "object",
+            "properties": {
+                "forge": {
+                    "type": "string"
+                },
+                "repo": {
+                    "description": "owner/name",
+                    "type": "string"
+                }
+            }
+        },
+        "api.RunRequest": {
+            "type": "object",
+            "required": [
+                "forge",
+                "repo"
+            ],
+            "properties": {
+                "forge": {
+                    "type": "string"
+                },
+                "ref": {
+                    "description": "empty: the default branch",
+                    "type": "string"
+                },
+                "repo": {
+                    "type": "string"
+                },
+                "tag": {
+                    "type": "boolean"
+                },
+                "variables": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": {
+                                "type": "string"
+                            },
+                            "value": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "api.RunVariable": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "options": {
+                    "description": "the allowed values, when the file lists them",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "value": {
                     "type": "string"
                 }
             }

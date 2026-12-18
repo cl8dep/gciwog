@@ -9,29 +9,84 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// decodeVars reads a variables: block. Values may be scalars or {value: ..., description: ...}.
+// decodeVars reads a variables: block. Values may be scalars or {value, description, options, expand}.
 func decodeVars(n *yaml.Node) (map[string]string, error) {
+	vs, err := formVars(n)
 	out := map[string]string{}
+	for _, v := range vs {
+		out[v.Key] = v.Value
+	}
+	return out, err
+}
+
+// FormVar is a variable in its long form, as the run pipeline form shows it.
+type FormVar struct {
+	Key, Value, Description string
+	Options                 []string
+	Raw                     bool // expand: false
+}
+
+var varKeys = []string{"value", "description", "options", "expand"}
+
+// formVars reads a variables: block in file order, checking the long form.
+func formVars(n *yaml.Node) ([]FormVar, error) {
 	if n == nil || n.Tag == "!!null" {
-		return out, nil
+		return nil, nil
 	}
 	if n.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("line %d: variables must be a mapping", n.Line)
 	}
+	var out []FormVar
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k, v := n.Content[i].Value, n.Content[i+1]
-		switch {
-		case v.Kind == yaml.ScalarNode:
-			out[k] = v.Value
-		case v.Kind == yaml.MappingNode && mapGet(v, "value") != nil:
-			out[k] = mapGet(v, "value").Value
-		case v.Kind == yaml.MappingNode:
-			out[k] = "" // only a description: a variable to fill in when running manually
+		switch v.Kind {
+		case yaml.ScalarNode:
+			out = append(out, FormVar{Key: k, Value: v.Value})
+		case yaml.MappingNode:
+			if bad := unsupported(v, varKeys); len(bad) > 0 {
+				return nil, supportedErr("variable "+k, bad, varKeys)
+			}
+			f := FormVar{Key: k}
+			if x := mapGet(v, "value"); x != nil {
+				f.Value = x.Value // absent: only a description, a variable to fill in when running manually
+			}
+			if x := mapGet(v, "description"); x != nil {
+				f.Description = x.Value
+			}
+			if x := mapGet(v, "expand"); x != nil {
+				if x.Value != "true" && x.Value != "false" {
+					return nil, fmt.Errorf("line %d: variable %s: expand must be true or false", x.Line, k)
+				}
+				f.Raw = x.Value == "false"
+			}
+			if x := mapGet(v, "options"); x != nil {
+				opts, ok := scalars(x)
+				if !ok || x.Kind != yaml.SequenceNode {
+					return nil, fmt.Errorf("line %d: variable %s: options must be a list of values", x.Line, k)
+				}
+				if !slices.Contains(opts, f.Value) {
+					return nil, fmt.Errorf("line %d: variable %s: value %q must be one of its options", x.Line, k, f.Value)
+				}
+				f.Options = opts
+			}
+			out = append(out, f)
 		default:
 			return nil, fmt.Errorf("line %d: variable %s must be a string", v.Line, k)
 		}
 	}
 	return out, nil
+}
+
+// rawKeys lists the variables of a variables: block that set expand: false.
+func rawKeys(n *yaml.Node) map[string]bool {
+	vs, _ := formVars(n)
+	out := map[string]bool{}
+	for _, v := range vs {
+		if v.Raw {
+			out[v.Key] = true
+		}
+	}
+	return out
 }
 
 var varRef = regexp.MustCompile(`\$\$|\$\{(\w+)\}|\$(\w+)`)
@@ -40,7 +95,7 @@ var varRef = regexp.MustCompile(`\$\$|\$\{(\w+)\}|\$(\w+)`)
 func expand(s string, vars map[string]string) string {
 	for range 10 {
 		if !strings.Contains(s, "$") {
-			return s
+			break
 		}
 		next := varRef.ReplaceAllStringFunc(s, func(m string) string {
 			if m == "$$" {

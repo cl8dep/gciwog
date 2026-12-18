@@ -59,6 +59,8 @@ export interface ScopeSecret { id: number; forge: string; org: string; repo: str
 export interface Environment { id: number; name: string; description: string }
 export interface ForgeOrg { id: number; forge: string; name: string; display_name?: string }
 export interface ForgeRepo { id: number; forge: string; org: string; name: string }
+export interface RunRepo { forge: string; repo: string }
+export interface RunVariable { key: string; value: string; description?: string; options?: string[] }
 export interface ServerLog {
   id: number;
   logged_at: string;

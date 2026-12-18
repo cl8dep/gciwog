@@ -53,11 +53,17 @@ func newEnv(t *testing.T, login forge.Login) *env {
 // newEnvWith is newEnv with a secrets key and configured forges.
 func newEnvWith(t *testing.T, login forge.Login, secretKey []byte, forgeURLs map[string]string) *env {
 	t.Helper()
+	return newEnvForges(t, login, secretKey, forgeURLs, nil)
+}
+
+// newEnvForges is newEnvWith with forges the coordinator can call, for manual runs.
+func newEnvForges(t *testing.T, login forge.Login, secretKey []byte, forgeURLs map[string]string, forges map[string]forge.Forge) *env {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), secretKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := coordinator.New(coordinator.Options{PublicURL: "http://ci", ArtifactsDir: t.TempDir(), Store: st})
+	srv, err := coordinator.New(coordinator.Options{PublicURL: "http://ci", ArtifactsDir: t.TempDir(), Store: st, Forges: forges})
 	if err != nil {
 		t.Fatal(err)
 	}

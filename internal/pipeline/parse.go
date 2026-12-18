@@ -79,6 +79,17 @@ func Parse(data []byte, ctx *Context) ([]*Job, error) {
 	return c.Jobs, nil
 }
 
+// FormVariables returns the top-level variables that have a description, which the run pipeline
+// form prefills, as GitLab does.
+func FormVariables(data []byte, ctx *Context) ([]FormVar, error) {
+	root, err := (&composer{ctx: ctx}).compose(data, ".gitlab-ci.yml", source{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	vs, err := formVars(mapGet(root, "variables"))
+	return slices.DeleteFunc(vs, func(v FormVar) bool { return v.Description == "" }), err
+}
+
 var workflowKeys = []string{"rules", "name", "auto_cancel"}
 
 // ParseConfig turns a .gitlab-ci.yml, with its includes, into jobs ordered by stage, keeping file order
@@ -113,8 +124,10 @@ func ParseConfig(data []byte, ctx *Context) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	topRaw := rawKeys(mapGet(root, "variables"))
 	for k, v := range ctx.Variables {
 		topVars[k] = v
+		delete(topRaw, k)
 	}
 	if w := mapGet(root, "workflow"); w != nil {
 		if bad := unsupported(w, workflowKeys); len(bad) > 0 {
@@ -124,7 +137,7 @@ func ParseConfig(data []byte, ctx *Context) (*Config, error) {
 			return nil, fmt.Errorf("workflow: %w", err)
 		}
 		if r := mapGet(w, "rules"); r != nil {
-			ok, rl, err := matchRules(r, merged(ctx.Vars, topVars), ctx, workflowRuleKeys)
+			ok, rl, err := matchRules(r, merged(ctx.Vars, literal(topVars, topRaw)), ctx, workflowRuleKeys)
 			if err != nil {
 				return nil, fmt.Errorf("workflow: %w", err)
 			}
@@ -133,13 +146,14 @@ func ParseConfig(data []byte, ctx *Context) (*Config, error) {
 			}
 			for k, v := range rl.Variables {
 				topVars[k] = v
+				delete(topRaw, k)
 			}
 			if err := autoCancel(mapGet(rl.node, "auto_cancel"), &cfg.AutoCancel); err != nil {
 				return nil, fmt.Errorf("workflow: rules: %w", err)
 			}
 		}
 		if n := mapGet(w, "name"); n != nil {
-			cfg.Name = expand(n.Value, merged(ctx.Vars, topVars))
+			cfg.Name = expand(n.Value, merged(ctx.Vars, literal(topVars, topRaw)))
 		}
 	}
 
@@ -174,7 +188,7 @@ func ParseConfig(data []byte, ctx *Context) (*Config, error) {
 			return nil, fmt.Errorf("job %s: %w", name, err)
 		}
 		for _, in := range insts {
-			j, err := buildJob(in, node, def, topVars, ctx)
+			j, err := buildJob(in, node, def, topVars, topRaw, ctx)
 			if err != nil {
 				return nil, fmt.Errorf("job %s: %w", in.name, err)
 			}
@@ -356,7 +370,20 @@ func matrixName(name string, c combo) string {
 }
 
 // buildJob applies defaults and rules to one job. A nil job means its rules leave it out.
-func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Context) (*Job, error) {
+// literal escapes the values of expand: false variables as $$, so expand puts them in verbatim.
+func literal(vars map[string]string, raw map[string]bool) map[string]string {
+	out := make(map[string]string, len(vars))
+	for k, v := range vars {
+		if raw[k] {
+			v = strings.ReplaceAll(v, "$", "$$")
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// topRaw are the top-level variables with expand: false.
+func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw map[string]bool, ctx *Context) (*Job, error) {
 	trigger := mapGet(n, "trigger") != nil
 	inDef, inVars := func(string) bool { return !trigger }, func(string) bool { return true }
 	if in := mapGet(n, "inherit"); in != nil {
@@ -377,24 +404,25 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 		}
 	}
 
-	vars := map[string]string{}
+	vars, raw := map[string]string{}, map[string]bool{}
 	for k, v := range topVars {
 		if inVars(k) {
-			vars[k] = v
+			vars[k], raw[k] = v, topRaw[k]
 		}
 	}
 	own, err := decodeVars(mapGet(n, "variables"))
 	if err != nil {
 		return nil, err
 	}
+	ownRaw := rawKeys(mapGet(n, "variables"))
 	for k, v := range own {
-		vars[k] = v
+		vars[k], raw[k] = v, ownRaw[k]
 	}
 	for k, v := range in.vars {
-		vars[k] = v
+		vars[k], raw[k] = v, false
 	}
 	for k, v := range ctx.Variables {
-		vars[k] = v
+		vars[k], raw[k] = v, false
 	}
 
 	when := ""
@@ -407,7 +435,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 		if mapGet(n, "only") != nil || mapGet(n, "except") != nil {
 			return nil, fmt.Errorf("rules cannot be used with only or except")
 		}
-		ok, rl, err := matchRules(r, merged(ctx.Vars, vars), ctx, ruleKeys)
+		ok, rl, err := matchRules(r, merged(ctx.Vars, literal(vars, raw)), ctx, ruleKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -415,7 +443,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 			return nil, nil
 		}
 		for k, v := range rl.Variables {
-			vars[k] = v
+			vars[k], raw[k] = v, false
 		}
 		if rl.When != "" {
 			when, manualByRule = rl.When, rl.When == Manual
@@ -423,7 +451,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 		if rl.AllowFailure != nil {
 			allowFailure = rl.AllowFailure
 		}
-	} else if ok, err := onlyExcept(n, merged(ctx.Vars, vars), ctx); err != nil || !ok {
+	} else if ok, err := onlyExcept(n, merged(ctx.Vars, literal(vars, raw)), ctx); err != nil || !ok {
 		return nil, err
 	}
 	if when == "" {
@@ -450,13 +478,19 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, ctx *Co
 	if c.Stage == "" {
 		c.Stage = "test"
 	}
-	all := merged(ctx.Vars, vars)
+	all := merged(ctx.Vars, literal(vars, raw))
 
 	j := &Job{
 		Name: in.name, Group: in.group, Stage: c.Stage, When: when, State: Pending, Attempt: 1,
 		Script: append(append([]string{}, c.BeforeScript...), c.Script...), After: c.AfterScript,
 		Variables: vars, Spec: Spec{Timeout: 3600},
 	}
+	for k, r := range raw {
+		if r {
+			j.Spec.Raw = append(j.Spec.Raw, k)
+		}
+	}
+	slices.Sort(j.Spec.Raw)
 	switch af := c.AllowFailure.(type) {
 	case nil:
 	case bool:

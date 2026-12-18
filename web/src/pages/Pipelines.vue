@@ -52,7 +52,11 @@ useEvents('pipeline', (data) => {
 </script>
 
 <template>
-  <Heading title="Pipelines" />
+  <Heading title="Pipelines">
+    <template #actions>
+      <RouterLink to="/pipelines/new" class="btn gl-button btn-confirm btn-md"><span class="gl-button-text">Run pipeline</span></RouterLink>
+    </template>
+  </Heading>
   <Tabs param="scope" :tabs="[['all', 'All'], ['finished', 'Finished'], ['branches', 'Branches'], ['tags', 'Tags']]" :count="loaded ? total : undefined" />
   <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
   <Empty v-else-if="loaded && !pipelines.length" title="No pipelines yet">
@@ -107,6 +111,9 @@ useEvents('pipeline', (data) => {
                 </span>
                 <span v-else-if="p.source === 'pipeline'" class="gl-inline-flex gl-items-center gl-gap-1 gl-rounded-base gl-px-2 gl-bg-strong" title="Started by a trigger job of a pipeline in another project">
                   <Icon name="external-link" cls="s12 gl-fill-icon-subtle" /><span class="gl-text-sm gl-text-subtle">downstream</span>
+                </span>
+                <span v-else-if="p.source === 'web'" class="gl-inline-flex gl-items-center gl-gap-1 gl-rounded-base gl-px-2 gl-bg-strong" title="Run by hand from gciwog">
+                  <Icon name="play" cls="s12 gl-fill-icon-subtle" /><span class="gl-text-sm gl-text-subtle">manual</span>
                 </span>
                 <span v-if="p.error" class="gl-inline-flex gl-items-center gl-gap-1 gl-rounded-base gl-px-2 gl-bg-red-50" :title="p.error">
                   <Icon name="error" cls="s12 gl-fill-icon-danger" /><span class="gl-text-sm gl-text-danger">yaml invalid</span>

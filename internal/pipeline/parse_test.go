@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -97,5 +98,102 @@ func TestResourceGroupParses(t *testing.T) {
 	}
 	if jobs[0].Spec.ResourceGroup != "prod" {
 		t.Fatalf("resource_group: got %q, want prod", jobs[0].Spec.ResourceGroup)
+	}
+}
+
+func TestVariablesLongForm(t *testing.T) {
+	jobs, err := Parse([]byte(`
+variables:
+  PASS: {value: "pa$$word$HOME", expand: false}
+  KEEP: {value: "a$b", expand: false}
+  ENV: {value: staging, options: [staging, production], description: Where to deploy}
+  NOTE: {description: Fill in when running}
+  PLAIN: x
+inherits:
+  script: [x]
+overrides:
+  variables: {KEEP: plain, OWN: {value: "$x", expand: false}}
+  script: [x]
+skips:
+  inherit: {variables: false}
+  script: [x]
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"inherits": {"KEEP", "PASS"}, "overrides": {"OWN", "PASS"}, "skips": nil}
+	for _, j := range jobs {
+		if !slices.Equal(j.Spec.Raw, want[j.Name]) {
+			t.Errorf("%s: raw %v, want %v", j.Name, j.Spec.Raw, want[j.Name])
+		}
+	}
+	if v := jobs[0].Variables; v["PASS"] != "pa$$word$HOME" || v["ENV"] != "staging" || v["NOTE"] != "" {
+		t.Errorf("values: %v", v)
+	}
+
+	form, err := FormVariables([]byte("variables:\n  A: {value: a, description: First}\n  B: b\n  C: {value: x, options: [x, y], description: Third}\njob: {script: [x]}\n"), &Context{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(form) != 2 || form[0].Key != "A" || form[1].Key != "C" || !slices.Equal(form[1].Options, []string{"x", "y"}) {
+		t.Errorf("form keeps file order and only described variables: %+v", form)
+	}
+
+	for yml, msg := range map[string]string{
+		"variables: {A: {value: z, options: [x, y]}}":                  `value "z" must be one of its options`,
+		"variables: {A: {value: x, options: x}}":                       "options must be a list",
+		"variables: {A: {value: x, expand: maybe}}":                    "expand must be true or false",
+		"variables: {A: {value: x, protected: true}}":                  "unsupported keywords: protected",
+		"variables: {A: {options: [x, y]}}":                            `value "" must be one of its options`,
+		"job: {script: [x], variables: {A: {value: z, options: [x]}}}": "must be one of its options",
+	} {
+		_, err := Parse([]byte(yml+"\njob2: {script: [x]}\n"), nil)
+		if err == nil || !strings.Contains(err.Error(), msg) {
+			t.Errorf("%s: error %v, want %q", yml, err, msg)
+		}
+	}
+}
+
+// expand: false values stay literal where gciwog itself expands variables, as on the runner.
+func TestRawServerSide(t *testing.T) {
+	jobs, err := Parse([]byte(`
+variables:
+  HOME: /root
+  RAW: {value: "a$HOME", expand: false}
+  TAG: {value: "$HOME", expand: false}
+  REF: "x$RAW"
+workflow:
+  name: "run $RAW"
+  rules:
+    - if: $RAW == "a$HOME"
+literal:
+  tags: [$TAG]
+  rules:
+    - if: $RAW == "a$HOME"
+  script: [x]
+expanded:
+  variables: {RAW: "a$HOME"}
+  rules:
+    - if: $RAW == "a/root"
+  script: [x]
+nested:
+  tags: [$REF]
+  script: [x]
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, j := range jobs {
+		got[j.Name] = j.Tags
+	}
+	if len(jobs) != 3 || !slices.Equal(got["literal"], []string{"$HOME"}) || !slices.Equal(got["nested"], []string{"xa$HOME"}) {
+		t.Errorf("jobs and tags: %v", got)
+	}
+}
+
+func TestExpandEscapedDollar(t *testing.T) {
+	if got := expand("a$$HOME", nil); got != "a$HOME" {
+		t.Errorf("expand: %q", got)
 	}
 }
