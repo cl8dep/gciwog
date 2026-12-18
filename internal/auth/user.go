@@ -11,17 +11,21 @@ type User struct {
 	Login, Name string
 	Admin       bool
 	Local       bool // local mode: nobody signed in, the request comes from this machine
+	ReadOnly    bool // read-only mode: a guest who reads every repository
 	repos       map[string]forge.Access
 }
 
 // Can tells whether u has at least need on repo. Admins can do anything.
 func (u *User) Can(repo string, need forge.Access) bool {
+	if u.ReadOnly {
+		return need <= forge.Read
+	}
 	return u.Admin || u.repos[repo] >= need
 }
 
 // Repos lists the repositories u can read, or nil for every one.
 func (u *User) Repos() []string {
-	if u.Admin {
+	if u.Admin || u.ReadOnly {
 		return nil
 	}
 	out := []string{}

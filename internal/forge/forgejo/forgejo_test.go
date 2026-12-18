@@ -102,7 +102,7 @@ func TestAPI(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/repos/acme/lib", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"default_branch": "trunk"})
 	})
-	mux.HandleFunc("GET /api/v1/repos/acme/lib/commits/trunk", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/repos/acme/lib/git/commits/trunk", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"sha":      "def",
 			"html_url": "https://codeberg.org/acme/lib/commit/def",
@@ -211,7 +211,7 @@ func TestRelease(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/repos/acme/app/tags/v2", func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("GET /api/v1/repos/acme/app/commits/main", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/repos/acme/app/git/commits/main", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"sha":    "c2",
 			"commit": map[string]any{"message": "x", "author": map[string]string{"name": "Ana"}},
@@ -253,7 +253,7 @@ func TestRelease(t *testing.T) {
 
 func TestPullRequests(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/repos/acme/app/commits/def", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/repos/acme/app/git/commits/def", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"sha":      "def",
 			"html_url": "https://codeberg.org/acme/app/commit/def",

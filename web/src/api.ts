@@ -1,7 +1,7 @@
 // Types mirror internal/api/types.go; the API spec is at /api/v1/swagger.json.
 import { ref } from 'vue';
 
-export interface User { login: string; name: string; admin: boolean; local: boolean }
+export interface User { login: string; name: string; admin: boolean; local: boolean; read_only: boolean }
 export interface Author { id?: string; name: string; avatar?: string }
 export interface MergeRequest { iid: number; title: string; url: string; target_branch: string }
 export interface PipelineRef { id: number; repo: string; status: string }
@@ -61,6 +61,8 @@ export interface ScopeSecret { id: number; forge: string; org: string; repo: str
 export interface Environment { id: number; name: string; description: string }
 export interface ForgeOrg { id: number; forge: string; name: string; display_name?: string }
 export interface ForgeRepo { id: number; forge: string; org: string; name: string }
+export interface RunRepo { forge: string; repo: string }
+export interface RunVariable { key: string; value: string; description?: string; options?: string[] }
 export interface ServerLog {
   id: number;
   logged_at: string;

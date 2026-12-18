@@ -133,15 +133,24 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 	for k, v := range j.Variables {
 		public[k] = v
 	}
-	// Admin-defined scope vars and secrets override YAML variables, as in GitLab.
+	// Admin-defined scope vars and secrets override YAML variables, and pipeline variables
+	// (a manual run's or a trigger's) override both, as in GitLab.
 	masked := s.scopeVariables(p, j, public)
+	for k, v := range p.Variables {
+		public[k] = v
+		masked = slices.DeleteFunc(masked, func(m map[string]any) bool { return m["key"] == k })
+	}
 	keys := make([]string, 0, len(public))
 	for k := range public {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		vars = append(vars, map[string]any{"key": k, "value": public[k], "public": true})
+		v := map[string]any{"key": k, "value": public[k], "public": true}
+		if slices.Contains(j.Spec.Raw, k) && j.Variables[k] == public[k] {
+			v["raw"] = true // expand: false; dropped when an admin or pipeline value replaced it
+		}
+		vars = append(vars, v)
 	}
 	vars = append(vars, masked...)
 
@@ -500,7 +509,8 @@ func (s *Server) scopeVariables(p *pipeline.Pipeline, j *pipeline.Job, public ma
 	keys := slices.Sorted(maps.Keys(secret))
 	out := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, map[string]any{"key": k, "value": secret[k], "public": false, "masked": true})
+		// Raw: a secret is taken literally, so a $ in a password is not read as a variable.
+		out = append(out, map[string]any{"key": k, "value": secret[k], "public": false, "raw": true, "masked": true})
 	}
 	return out
 }

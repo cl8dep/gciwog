@@ -5,6 +5,7 @@ export const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', component: () => import('./pages/Pipelines.vue'), meta: { nav: 'pipelines' } },
+    { path: '/pipelines/new', component: () => import('./pages/NewPipeline.vue'), meta: { nav: 'pipelines', crumb: 'Run pipeline' } },
     { path: '/pipelines/:id(\\d+)', component: () => import('./pages/Pipeline.vue'), meta: { nav: 'pipelines' } },
     { path: '/jobs', component: () => import('./pages/Jobs.vue'), meta: { nav: 'jobs' } },
     { path: '/jobs/:id(\\d+)', component: () => import('./pages/Job.vue'), meta: { nav: 'jobs' } },

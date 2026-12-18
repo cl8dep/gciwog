@@ -21,6 +21,8 @@ type Auth struct {
 	sessions  Sessions
 	admins    []string
 	publicURL string
+	// ReadOnly serves everyone as a guest who can read every pipeline and change nothing.
+	ReadOnly bool
 }
 
 // New signs people in through the given logins (name → provider); a nil or empty map means local mode.

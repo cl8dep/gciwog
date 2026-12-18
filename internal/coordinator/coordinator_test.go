@@ -42,7 +42,8 @@ type fakeForge struct {
 	statuses   []string
 	releases   []forge.Release
 	releaseErr error
-	reads      int // ReadFile calls
+	reads      int      // ReadFile calls
+	scopes     []string // the credential scope of each Resolve
 }
 
 func (f *fakeForge) CreateRelease(_ forge.Event, r forge.Release) (string, error) {
@@ -83,7 +84,16 @@ func (f *fakeForge) ChangedFiles(forge.Event, string) ([]string, error) {
 	return []string{"src/main.go"}, nil
 }
 func (f *fakeForge) Resolve(ev forge.Event) (forge.Event, error) {
-	ev.Sha, ev.Ref = "fff999", "main"
+	if ev.Ref == "missing" {
+		return ev, errors.New("no such ref")
+	}
+	f.mu.Lock()
+	f.scopes = append(f.scopes, ev.Scope)
+	f.mu.Unlock()
+	if ev.Ref == "" {
+		ev.Ref = "main"
+	}
+	ev.Sha, ev.DefaultBranch = "fff999", "main"
 	return ev, nil
 }
 func (f *fakeForge) CloneURL(forge.Event) (string, error) {
@@ -112,8 +122,8 @@ type takenJob struct {
 		Refspecs []string `json:"refspecs"`
 	} `json:"git_info"`
 	Variables []struct {
-		Key, Value     string
-		Public, Masked bool
+		Key, Value          string
+		Public, Masked, Raw bool
 	} `json:"variables"`
 	Dependencies []struct {
 		ID            int64  `json:"id"`

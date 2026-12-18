@@ -15,13 +15,28 @@ type Repo struct {
 	Forge     string    `gorm:"not null;index:idx_repo,unique"`
 	Org       string    `gorm:"not null;index:idx_repo,unique"`
 	Name      string    `gorm:"not null;index:idx_repo,unique"`
+	Scope     string    `json:"-"` // forge credential scope from its last webhook, e.g. a GitHub App installation
 	CreatedAt time.Time `gorm:"autoCreateTime"`
 }
 
-// RegisterRepo upserts the org and repo, called on every accepted webhook.
-func (s *Store) RegisterRepo(forge, org, name string) {
+// RegisterRepo upserts the org and repo, called on every accepted webhook, and keeps the
+// credential scope the webhook came with so pipelines can be started without one.
+func (s *Store) RegisterRepo(forge, org, name, scope string) {
 	s.db.Where(Org{Forge: forge, Name: org}).FirstOrCreate(&Org{})
-	s.db.Where(Repo{Forge: forge, Org: org, Name: name}).FirstOrCreate(&Repo{})
+	var r Repo
+	s.db.Where(Repo{Forge: forge, Org: org, Name: name}).FirstOrCreate(&r)
+	if r.ID != 0 && r.Scope != scope {
+		s.db.Model(&r).Update("scope", scope)
+	}
+}
+
+// GetRepo returns a registered repo, or ErrNotFound.
+func (s *Store) GetRepo(forge, org, name string) (*Repo, error) {
+	var r Repo
+	if err := s.db.Where(Repo{Forge: forge, Org: org, Name: name}).Take(&r).Error; err != nil {
+		return nil, err
+	}
+	return &r, nil
 }
 
 func (s *Store) CreateOrg(forge, name, displayName string) error {

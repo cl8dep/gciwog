@@ -96,6 +96,7 @@ type Spec struct {
 	Interruptible  bool             `json:"interruptible,omitempty"`
 	Release        *forge.Release   `json:"release,omitempty"`
 	ResourceGroup  string           `json:"resource_group,omitempty"`
+	Raw            []string         `json:"raw,omitempty"` // variables with expand: false, sent unexpanded
 }
 
 // Apply sets the pipeline's jobs and workflow settings from c.

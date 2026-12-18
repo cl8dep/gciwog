@@ -21,8 +21,10 @@ type config struct {
 	ArtifactsDir string `yaml:"artifacts_dir"`
 	PublicURL    string `yaml:"public_url"`
 	// Admins are forge logins that see every pipeline and manage runners.
-	Admins    []string `yaml:"admins"`
-	SecretKey string   `yaml:"secret_key"` // hex-encoded 32-byte key for encrypting CI secrets
+	Admins []string `yaml:"admins"`
+	// ReadOnly makes the UI and API read-only for everyone, to expose a public instance.
+	ReadOnly  bool   `yaml:"read_only"`
+	SecretKey string `yaml:"secret_key"` // hex-encoded 32-byte key for encrypting CI secrets
 	// SecretKeyFile holds the same key in a file, so it can live outside this config.
 	SecretKeyFile string `yaml:"secret_key_file"`
 	Logging       struct {

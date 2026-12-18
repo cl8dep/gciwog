@@ -8,10 +8,11 @@ import (
 )
 
 type User struct {
-	Login string `json:"login"`
-	Name  string `json:"name"`
-	Admin bool   `json:"admin"`
-	Local bool   `json:"local"` // Local mode: nobody signs in
+	Login    string `json:"login"`
+	Name     string `json:"name"`
+	Admin    bool   `json:"admin"`
+	Local    bool   `json:"local"`     // Local mode: nobody signs in
+	ReadOnly bool   `json:"read_only"` // Read-only mode: everyone is a guest who only reads
 }
 
 type Author struct {

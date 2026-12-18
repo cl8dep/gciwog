@@ -266,7 +266,12 @@ func (f *Forge) commitInfo(ev forge.Event, ref string) (commitInfo, error) {
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	if err := f.call(f.auth(), http.MethodGet, "/repos/"+ev.Repo+"/commits/"+url.PathEscape(ref), nil, &c); err != nil {
+	// Forgejo and Gitea serve one commit, by SHA or ref, under /git/commits; Gogs under /commits.
+	path := "/git/commits/"
+	if f.name == "gogs" {
+		path = "/commits/"
+	}
+	if err := f.call(f.auth(), http.MethodGet, "/repos/"+ev.Repo+path+url.PathEscape(ref), nil, &c); err != nil {
 		return commitInfo{}, err
 	}
 	title, _, _ := strings.Cut(c.Commit.Message, "\n")
