@@ -15,6 +15,16 @@ database: data/gciwog.db
 # Directory for uploaded job artifacts. Deleted after the job's expire_in (30 days by default).
 artifacts_dir: data/artifacts
 
+# 32-byte key, hex-encoded, that encrypts CI secrets. Generate with: openssl rand -hex 32
+# Env: SECRET_KEY. Leave empty, with secret_key_file too, to disable secrets.
+# gciwog refuses to start if the key is malformed or cannot decrypt stored secrets.
+# Back it up: losing it makes every stored secret unreadable.
+secret_key: ""
+
+# Path to a file holding the key, to keep it out of this file (chmod 600).
+# Env: SECRET_KEY_FILE. Set secret_key or secret_key_file, not both.
+secret_key_file: ""
+
 logging:
   # Log level: debug, info, warn, error. Default: info.
   level: info

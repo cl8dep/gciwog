@@ -45,13 +45,14 @@ type Control interface {
 }
 
 type server struct {
-	store *store.Store
-	ctl   Control
+	store     *store.Store
+	ctl       Control
+	forgeURLs map[string]string // forge name -> base URL (empty string for forges with no URL, e.g. GitHub)
 }
 
 // Routes mounts the API on rt, behind sign in.
-func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth) {
-	s := &server{store: st, ctl: ctl}
+func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURLs map[string]string) {
+	s := &server{store: st, ctl: ctl, forgeURLs: forgeURLs}
 	g := rt.Group("/api/v1", a.API)
 	g.GET("/swagger.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json", []byte(docs.SwaggerInfo.ReadDoc())) })
 	s.userRoutes(g)
@@ -59,6 +60,9 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth) {
 	s.jobRoutes(g)
 	s.deliveryRoutes(g)
 	s.serverLogRoutes(g)
+	s.forgeRoutes(g.Group("/", admin))
+	s.scopeRoutes(g.Group("/", admin))
+	s.environmentRoutes(g.Group("/", admin))
 	s.runnerRoutes(g.Group("/runners", admin))
 	g.GET("/events", s.streamEvents)
 }
@@ -85,11 +89,20 @@ var errNotFound = statusError{http.StatusNotFound, "not found"}
 // respond answers err: its status when it has one, 500 otherwise.
 func respond(c *gin.Context, err error) {
 	var se statusError
-	if errors.As(err, &se) {
+	switch {
+	case errors.As(err, &se):
 		fail(c, se.status, se.msg)
-		return
+	case errors.Is(err, store.ErrNotFound):
+		fail(c, http.StatusNotFound, "not found")
+	case errors.Is(err, store.ErrDuplicate):
+		fail(c, http.StatusConflict, "already exists")
+	case errors.Is(err, store.ErrEnvironmentInUse):
+		fail(c, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrNoSecretKey):
+		fail(c, http.StatusBadRequest, err.Error())
+	default:
+		fail(c, http.StatusInternalServerError, err.Error())
 	}
-	fail(c, http.StatusInternalServerError, err.Error())
 }
 
 // Page selects a page of a list.

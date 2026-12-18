@@ -47,7 +47,13 @@ type env struct {
 // newEnv starts the API; a nil login means local mode, where the test client is admin.
 func newEnv(t *testing.T, login forge.Login) *env {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"))
+	return newEnvWith(t, login, nil, nil)
+}
+
+// newEnvWith is newEnv with a secrets key and configured forges.
+func newEnvWith(t *testing.T, login forge.Login, secretKey []byte, forgeURLs map[string]string) *env {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), secretKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +68,7 @@ func newEnv(t *testing.T, login forge.Login) *env {
 	a := auth.New(logins, st, nil, "http://ci")
 	rt := gin.New()
 	a.Routes(rt)
-	api.Routes(rt, st, srv, a)
+	api.Routes(rt, st, srv, a, forgeURLs)
 	ts := httptest.NewServer(rt)
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	return &env{t, srv, st, ts.URL}
@@ -328,13 +334,23 @@ func TestAccess(t *testing.T) {
 	}
 
 	for path, want := range map[string]int{
-		"GET /api/v1/pipelines/2":         404, // another repository: not found, so it does not leak
-		"GET /api/v1/jobs/3/trace":        404,
-		"GET /api/v1/jobs/3/artifacts/x":  404,
-		"POST /api/v1/pipelines/1/cancel": 403, // read access only
-		"POST /api/v1/jobs/1/retry":       403,
-		"GET /api/v1/runners":             403,
-		"GET /api/v1/pipelines/1":         200,
+		"GET /api/v1/pipelines/2":                       404, // another repository: not found, so it does not leak
+		"GET /api/v1/jobs/3/trace":                      404,
+		"GET /api/v1/jobs/3/artifacts/x":                404,
+		"POST /api/v1/pipelines/1/cancel":               403, // read access only
+		"POST /api/v1/jobs/1/retry":                     403,
+		"GET /api/v1/runners":                           403,
+		"GET /api/v1/forges":                            403,
+		"GET /api/v1/orgs/all":                          403,
+		"GET /api/v1/repos/all":                         403,
+		"POST /api/v1/orgs":                             403,
+		"GET /api/v1/vars?forge=f":                      403,
+		"POST /api/v1/vars?forge=f":                     403,
+		"GET /api/v1/secrets?forge=f":                   403,
+		"DELETE /api/v1/secrets/1":                      403,
+		"GET /api/v1/environments?forge=f&org=o&repo=r": 403,
+		"DELETE /api/v1/environments/1":                 403,
+		"GET /api/v1/pipelines/1":                       200,
 	} {
 		method, p, _ := strings.Cut(path, " ")
 		if resp := e.do(c, method, p, "", nil); resp.StatusCode != want {
@@ -345,5 +361,106 @@ func TestAccess(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.example")
 	if resp, err := c.Do(req); err != nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-site request: %v %v", resp, err)
+	}
+}
+
+func TestScopedVarEnvMustBeDefined(t *testing.T) {
+	e := newEnv(t, nil)
+	repo := "/api/v1/vars?forge=f&org=o&repo=r"
+	if resp := e.do(nil, "POST", repo, `{"key":"A","env":"staging"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("undefined env: got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f&org=o", `{"key":"A","env":"staging"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("env on org scope: got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/environments?forge=f&org=o&repo=r", `{"name":"staging"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create env: got %d", resp.StatusCode)
+	}
+	var v struct{ ID int64 }
+	if resp := e.do(nil, "POST", repo, `{"key":"A","env":"staging"}`, &v); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("defined env: got %d, want 201", resp.StatusCode)
+	}
+	if resp := e.do(nil, "PUT", fmt.Sprintf("/api/v1/vars/%d", v.ID), `{"key":"A","env":"Staging"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("update to undefined env (case differs): got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", repo, `{"key":"B"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("no env: got %d, want 201", resp.StatusCode)
+	}
+}
+
+func TestScopeVarInputValidation(t *testing.T) {
+	e := newEnv(t, nil)
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f&repo=app", `{"key":"A"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("repo without org: got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "GET", "/api/v1/vars?forge=f&repo=app", "", nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("list repo without org: got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/vars", `{"key":"A"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("missing forge: got %d, want 400", resp.StatusCode)
+	}
+	for _, key := range []string{"", "A B", "1A", "A=B", "A-B", "ÁRBOL", "CI", "CI_JOB_TOKEN", "CI_CUSTOM"} {
+		body, _ := json.Marshal(map[string]string{"key": key})
+		if resp := e.do(nil, "POST", "/api/v1/vars?forge=f", string(body), nil); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("key %q: got %d, want 400", key, resp.StatusCode)
+		}
+	}
+	for _, key := range []string{"CIRCLE", "MY_CI_VAR", "ci_lower"} {
+		body, _ := json.Marshal(map[string]string{"key": key})
+		if resp := e.do(nil, "POST", "/api/v1/vars?forge=f", string(body), nil); resp.StatusCode != http.StatusCreated {
+			t.Errorf("key %q is not reserved: got %d, want 201", key, resp.StatusCode)
+		}
+	}
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f", `{"key":"_OK_1"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("valid key: got %d", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f", `{"key":"_OK_1"}`, nil); resp.StatusCode != http.StatusConflict {
+		t.Errorf("duplicate key: got %d, want 409", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f&org=o", `{"key":"_OK_1"}`, nil); resp.StatusCode != http.StatusCreated {
+		t.Errorf("same key at another scope: got %d, want 201", resp.StatusCode)
+	}
+	if resp := e.do(nil, "PUT", "/api/v1/vars/9999", `{"key":"A"}`, nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("update missing var: got %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestSecretsWithoutSecretKey(t *testing.T) {
+	e := newEnv(t, nil)
+	if resp := e.do(nil, "POST", "/api/v1/secrets?forge=f", `{"key":"S","value":"v"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("create secret without secret_key: got %d, want 400", resp.StatusCode)
+	}
+	if resp := e.do(nil, "GET", "/api/v1/secrets?forge=f", "", nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("list secrets without secret_key: got %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestEnvironmentLifecycle(t *testing.T) {
+	e := newEnv(t, nil)
+	envs := "/api/v1/environments?forge=f&org=o&repo=r"
+	if resp := e.do(nil, "POST", "/api/v1/environments?forge=f&org=o", `{"name":"prod"}`, nil); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("environment without repo: got %d, want 400", resp.StatusCode)
+	}
+	var env struct{ ID int64 }
+	if resp := e.do(nil, "POST", envs, `{"name":"prod","description":"live"}`, &env); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: got %d", resp.StatusCode)
+	}
+	if resp := e.do(nil, "POST", envs, `{"name":"prod"}`, nil); resp.StatusCode != http.StatusConflict {
+		t.Errorf("duplicate: got %d, want 409", resp.StatusCode)
+	}
+	var v struct{ ID int64 }
+	if resp := e.do(nil, "POST", "/api/v1/vars?forge=f&org=o&repo=r", `{"key":"A","env":"prod"}`, &v); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("scoped var: got %d", resp.StatusCode)
+	}
+	path := fmt.Sprintf("/api/v1/environments/%d", env.ID)
+	if resp := e.do(nil, "DELETE", path, "", nil); resp.StatusCode != http.StatusConflict {
+		t.Errorf("delete in use: got %d, want 409", resp.StatusCode)
+	}
+	e.do(nil, "DELETE", fmt.Sprintf("/api/v1/vars/%d", v.ID), "", nil)
+	if resp := e.do(nil, "DELETE", path, "", nil); resp.StatusCode != http.StatusNoContent {
+		t.Errorf("delete unused: got %d, want 204", resp.StatusCode)
+	}
+	if resp := e.do(nil, "DELETE", path, "", nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("delete twice: got %d, want 404", resp.StatusCode)
 	}
 }

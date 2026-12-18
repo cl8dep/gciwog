@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"regexp"
@@ -131,6 +132,8 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 	for k, v := range j.Variables {
 		public[k] = v
 	}
+	// Admin-defined scope vars and secrets override YAML variables, as in GitLab.
+	masked := s.scopeVariables(p, j, public)
 	keys := make([]string, 0, len(public))
 	for k := range public {
 		keys = append(keys, k)
@@ -139,6 +142,7 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 	for _, k := range keys {
 		vars = append(vars, map[string]any{"key": k, "value": public[k], "public": true})
 	}
+	vars = append(vars, masked...)
 
 	timeout := j.Spec.Timeout
 	if timeout == 0 {
@@ -434,4 +438,64 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 	})
 
 	s.artifactsAPI(rt)
+}
+
+// scopeVariables merges the job's scope vars and secrets into public by specificity
+// (forge < org < repo, all-env < env-specific). A key whose winning row is a secret
+// leaves public and is returned as a masked variable instead.
+func (s *Server) scopeVariables(p *pipeline.Pipeline, j *pipeline.Job, public map[string]string) []map[string]any {
+	if p.ForgeName == "" {
+		return nil
+	}
+	org, repo, _ := strings.Cut(p.Event.Repo, "/")
+	env := j.Spec.Environment
+	type row struct {
+		rank       int
+		key, value string
+		secret     bool
+	}
+	rank := func(org, repo, env string) int {
+		r := 0
+		if repo != "" {
+			r = 4
+		} else if org != "" {
+			r = 2
+		}
+		if env != "" {
+			r++
+		}
+		return r
+	}
+	var rows []row
+	vars, err := s.store.ScopeVars(p.ForgeName, org, repo, env)
+	if err != nil {
+		slog.Error(fmt.Sprintf("job %d: loading scope variables: %v", j.ID, err))
+	}
+	for _, v := range vars {
+		rows = append(rows, row{rank(v.Org, v.Repo, v.Env), v.Key, v.Value, false})
+	}
+	secrets, err := s.store.ScopeSecrets(p.ForgeName, org, repo, env)
+	if err != nil {
+		slog.Error(fmt.Sprintf("job %d: loading scope secrets: %v", j.ID, err))
+	}
+	for _, v := range secrets {
+		rows = append(rows, row{rank(v.Org, v.Repo, v.Env), v.Key, v.Value, true})
+	}
+	slices.SortStableFunc(rows, func(a, b row) int { return a.rank - b.rank })
+	secret := map[string]string{}
+	for _, r := range rows {
+		if r.secret {
+			secret[r.key] = r.value
+			delete(public, r.key)
+		} else {
+			public[r.key] = r.value
+			delete(secret, r.key)
+		}
+	}
+	keys := slices.Sorted(maps.Keys(secret))
+	out := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, map[string]any{"key": k, "value": secret[k], "public": false, "masked": true})
+	}
+	return out
 }

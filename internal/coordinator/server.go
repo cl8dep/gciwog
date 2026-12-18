@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -351,6 +352,9 @@ func (s *Server) webhook(c *gin.Context) {
 	d.Sha = ev.Sha
 	d.Status = store.DeliveryAccepted
 	s.store.InsertDelivery(d)
+	if org, repo, ok := strings.Cut(ev.Repo, "/"); ok {
+		s.store.RegisterRepo(name, org, repo)
+	}
 
 	w.WriteHeader(http.StatusAccepted)
 	go s.start(name, f, *ev, d.ID) //nolint:errcheck

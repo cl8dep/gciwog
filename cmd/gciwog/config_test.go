@@ -44,3 +44,44 @@ func TestLoadConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadSecretKey(t *testing.T) {
+	hexKey := strings.Repeat("ab", 32)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "key")
+	os.WriteFile(file, []byte(hexKey+"\n"), 0o600)
+
+	if k, err := loadSecretKey("", ""); k != nil || err != nil {
+		t.Errorf("none: %v %v, want disabled", k, err)
+	}
+	if k, err := loadSecretKey(hexKey, ""); err != nil || len(k) != 32 {
+		t.Errorf("inline: %v %v", k, err)
+	}
+	if k, err := loadSecretKey("", file); err != nil || len(k) != 32 || k[0] != 0xab {
+		t.Errorf("file with trailing newline: %v %v", k, err)
+	}
+	if _, err := loadSecretKey(hexKey, file); err == nil {
+		t.Error("inline and file together must fail")
+	}
+	if _, err := loadSecretKey("", filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing file must fail")
+	}
+	for _, bad := range []string{hexKey[:62], hexKey + "ab", strings.Repeat("zz", 32)} {
+		if _, err := loadSecretKey(bad, ""); err == nil {
+			t.Errorf("%d chars %q must fail", len(bad), bad[:4])
+		}
+	}
+	open := filepath.Join(dir, "open")
+	os.WriteFile(open, []byte(hexKey), 0o644)
+	if k, err := loadSecretKey("", open); err != nil || len(k) != 32 {
+		t.Errorf("a world-readable file still loads, with a warning: %v %v", k, err)
+	}
+	if _, err := loadSecretKey("", dir); err == nil {
+		t.Error("a directory must fail")
+	}
+	empty := filepath.Join(dir, "empty")
+	os.WriteFile(empty, []byte("\n"), 0o600)
+	if _, err := loadSecretKey("", empty); err == nil {
+		t.Error("empty file must fail")
+	}
+}

@@ -8,7 +8,7 @@ import Icon from './components/Icon.vue';
 
 const route = useRoute();
 
-const sections = { pipelines: ['Pipelines', '/'], jobs: ['Jobs', '/jobs'], runners: ['Runners', '/admin/runners'], deliveries: ['Deliveries', '/admin/deliveries'], 'server-logs': ['Server Logs', '/admin/server-logs'] } as const;
+const sections = { pipelines: ['Pipelines', '/'], jobs: ['Jobs', '/jobs'], runners: ['Runners', '/admin/runners'], deliveries: ['Deliveries', '/admin/deliveries'], 'server-logs': ['Server Logs', '/admin/server-logs'], forges: ['Forges', '/admin/forges'], orgs: ['Organizations', '/admin/orgs'], repos: ['Repositories', '/admin/repos'] } as const;
 type Nav = keyof typeof sections;
 
 const crumbs = computed(() => {
@@ -81,7 +81,7 @@ function toggle(section: string) {
                 </button>
                 <ul v-show="!folded[group]" :id="`nav-${group}`" class="gl-m-0 gl-list-none gl-p-0">
                   <li
-                    v-for="nav in group === 'build' ? (['pipelines', 'jobs'] as const) : (['runners', 'deliveries', 'server-logs'] as const)"
+                    v-for="nav in group === 'build' ? (['pipelines', 'jobs'] as const) : (['runners', 'deliveries', 'server-logs', 'forges', 'orgs', 'repos'] as const)"
                     :key="nav"
                     class="gl-relative"
                   >

@@ -10,7 +10,8 @@ import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
-import { active, ago, clock, forgeIcon, label, long, stamp } from '../format.ts';
+import { active, ago, clock, label, long, stamp } from '../format.ts';
+import RepoName from '../components/RepoName.vue';
 import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
@@ -141,7 +142,7 @@ async function act(path: string) {
           <template v-if="p.finished && !active(p.status)">, finished <time :title="stamp(p.finished)">{{ ago(p.finished) }}</time></template>
         </div>
         <div class="gl-mb-3">
-          For commit <Sha :sha="p.sha" :url="p.commit_url" cls="commit-sha-container" /> in <Icon :name="forgeIcon(p.forge)" cls="s16 gl-fill-current gl-align-text-bottom" /> <span class="gl-font-bold gl-text-default">{{ p.repo }}</span>
+          For commit <Sha :sha="p.sha" :url="p.commit_url" cls="commit-sha-container" /> in <RepoName :forge="p.forge" :repo="p.repo" class="gl-font-bold gl-text-default" />
         </div>
         <div v-if="p.merge_request" class="gl-mb-3">
           Related merge request <a :href="p.merge_request.url" class="gl-link">!{{ p.merge_request.iid }}</a> to merge <span class="ref-container">{{ p.ref }}</span> into

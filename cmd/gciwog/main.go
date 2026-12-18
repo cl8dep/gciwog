@@ -67,6 +67,7 @@ func main() {
 	}
 
 	forges := map[string]forge.Forge{}
+	forgeURLs := map[string]string{}
 	logins := map[string]forge.Login{}
 	if appID := first(cfg.GitHub.AppID, "GITHUB_APP_ID"); appID != "" {
 		gh, err := github.New(appID, first(cfg.GitHub.AppKey, "GITHUB_APP_KEY"), first(cfg.GitHub.WebhookSecret, "GITHUB_WEBHOOK_SECRET"))
@@ -74,6 +75,7 @@ func main() {
 			log.Fatal(err)
 		}
 		forges["github"] = gh
+		forgeURLs["github"] = "https://github.com"
 		log.Printf("github: webhook at %s/hooks/github", publicURL)
 		if id, secret := first(cfg.GitHub.ClientID, "GITHUB_CLIENT_ID"), first(cfg.GitHub.ClientSecret, "GITHUB_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
@@ -91,6 +93,7 @@ func main() {
 			log.Fatal(err)
 		}
 		forges["forgejo"] = fj
+		forgeURLs["forgejo"] = first(cfg.Forgejo.URL, "FORGEJO_URL")
 		log.Printf("forgejo: webhook at %s/hooks/forgejo", publicURL)
 		if id, secret := first(cfg.Forgejo.ClientID, "FORGEJO_CLIENT_ID"), first(cfg.Forgejo.ClientSecret, "FORGEJO_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
@@ -108,6 +111,7 @@ func main() {
 			log.Fatal(err)
 		}
 		forges["gogs"] = gg
+		forgeURLs["gogs"] = first(cfg.Gogs.URL, "GOGS_URL")
 		log.Printf("gogs: webhook at %s/hooks/gogs", publicURL)
 		if id, secret := first(cfg.Gogs.ClientID, "GOGS_CLIENT_ID"), first(cfg.Gogs.ClientSecret, "GOGS_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
@@ -125,6 +129,7 @@ func main() {
 			log.Fatal(err)
 		}
 		forges["bitbucket"] = bb
+		forgeURLs["bitbucket"] = "https://bitbucket.org"
 		log.Printf("bitbucket: webhook at %s/hooks/bitbucket", publicURL)
 		if id, secret := first(cfg.Bitbucket.ClientID, "BITBUCKET_CLIENT_ID"), first(cfg.Bitbucket.ClientSecret, "BITBUCKET_CLIENT_SECRET"); id != "" || secret != "" {
 			if id == "" || secret == "" {
@@ -136,11 +141,21 @@ func main() {
 		}
 	}
 
-	st, err := store.Open(cfg.Database)
+	secretKey, err := loadSecretKey(first(cfg.SecretKey, "SECRET_KEY"), first(cfg.SecretKeyFile, "SECRET_KEY_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if secretKey == nil {
+		log.Printf("no secret_key: CI secrets are disabled, plain variables still work")
+	}
+	st, err := store.Open(cfg.Database, secretKey)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	if err := st.CheckSecretKey(); err != nil {
+		log.Fatal(err)
+	}
 	slog.SetDefault(logger.New(st, logger.ParseLevel(cfg.Logging.Level)))
 
 	a := auth.New(logins, st, cfg.Admins, publicURL)
@@ -214,7 +229,7 @@ func main() {
 	rt := gin.New()
 	rt.Use(gin.Recovery())
 	srv.Routes(rt)
-	api.Routes(rt, st, srv, a)
+	api.Routes(rt, st, srv, a, forgeURLs)
 	ui.Routes(rt, a)
 	slog.Info(fmt.Sprintf("listening on %s, UI at %s", *addr, publicURL))
 	log.Fatal(http.ListenAndServe(*addr, rt.Handler()))
