@@ -99,3 +99,9 @@ func TestResourceGroupParses(t *testing.T) {
 		t.Fatalf("resource_group: got %q, want prod", jobs[0].Spec.ResourceGroup)
 	}
 }
+
+func TestExpandEscapedDollar(t *testing.T) {
+	if got := expand("a$$HOME", nil); got != "a$HOME" {
+		t.Errorf("expand: %q", got)
+	}
+}

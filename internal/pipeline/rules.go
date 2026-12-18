@@ -40,7 +40,7 @@ var varRef = regexp.MustCompile(`\$\$|\$\{(\w+)\}|\$(\w+)`)
 func expand(s string, vars map[string]string) string {
 	for range 10 {
 		if !strings.Contains(s, "$") {
-			return s
+			break
 		}
 		next := varRef.ReplaceAllStringFunc(s, func(m string) string {
 			if m == "$$" {
