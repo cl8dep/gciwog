@@ -227,8 +227,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 	if p.Action != "opened" && p.Action != "synchronize" && p.Action != "reopened" {
 		return nil, nil
 	}
-	if pr.Head.Repo == nil || pr.Head.Repo.FullName != pr.Base.Repo.FullName {
-		slog.Info(fmt.Sprintf("%s: %s#%d comes from a fork, not running it", f.name, pr.Base.Repo.FullName, p.Number))
+	if pr.Head.Repo == nil {
 		return nil, nil
 	}
 	mr := &forge.MergeRequest{
@@ -241,6 +240,9 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 	ev := &forge.Event{
 		Repo: pr.Base.Repo.FullName, Ref: pr.Head.Ref, Sha: pr.Head.Sha,
 		DefaultBranch: p.Repository.DefaultBranch, MergeRequest: mr, Author: p.Sender.author(),
+	}
+	if pr.Head.Repo.FullName != pr.Base.Repo.FullName {
+		ev.Fork = pr.Head.Repo.FullName // its commits are reachable from the base repository as refs/pull/N/head
 	}
 	if c, err := f.commitInfo(*ev, pr.Head.Sha); err == nil {
 		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url

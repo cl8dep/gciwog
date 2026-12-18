@@ -54,6 +54,12 @@ func (s *Server) launch(p *pipeline.Pipeline) error {
 		s.setStatus(p, forge.Status{Context: strings.TrimSuffix(prefix(p), "/"), State: pipeline.Failed, Description: p.Error, TargetURL: s.pipelineURL(p)})
 		return nil
 	}
+	s.ready(p)
+	return nil
+}
+
+// ready lets p's jobs start once their pending statuses are out.
+func (s *Server) ready(p *pipeline.Pipeline) {
 	// Statuses go out before any job starts, so the forge never sees them out of order.
 	s.mu.Lock()
 	initial := states(p.Current())
@@ -65,7 +71,6 @@ func (s *Server) launch(p *pipeline.Pipeline) error {
 	changed = append(changed, s.cancelRedundant(p)...)
 	s.mu.Unlock()
 	s.reportAll(changed)
-	return nil
 }
 
 // cancelRedundant is GitLab's auto-cancel of redundant pipelines: the older pipelines of the same branch,
@@ -155,6 +160,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		var ctx *pipeline.Context
 		if t.Include != "" {
 			child.Source, child.Event, child.Prefix = "parent_pipeline", parent.Event, prefix(parent)+j.Name+"/"
+			child.Approval = parent.Approval // a child runs the fork's code too, trusted only when the parent is
 			data = []byte(t.Include)
 			if parent.Forge != nil {
 				ctx = s.parseContext(child, parent.Forge)
@@ -165,6 +171,9 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		} else {
 			if parent.Forge == nil {
 				return errors.New("trigger:project needs a forge")
+			}
+			if !parent.Trusted() {
+				return errors.New("a pipeline from a fork that nobody approved cannot start other projects' pipelines")
 			}
 			child.Source = "pipeline"
 			ev, err := parent.Forge.Resolve(forge.Event{Repo: t.Project, Ref: t.Branch, Scope: parent.Event.Scope})

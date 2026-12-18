@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"cmp"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -71,7 +72,7 @@ func (s *Server) Predefined(p *pipeline.Pipeline) map[string]string {
 		delete(vars, "CI_COMMIT_BRANCH") // GitLab leaves it out of merge request pipelines
 		iid := strconv.Itoa(mr.IID)
 		for k, v := range map[string]string{
-			"IID": iid, "ID": iid, "TITLE": mr.Title, "PROJECT_PATH": ev.Repo, "SOURCE_PROJECT_PATH": ev.Repo,
+			"IID": iid, "ID": iid, "TITLE": mr.Title, "PROJECT_PATH": ev.Repo, "SOURCE_PROJECT_PATH": cmp.Or(ev.Fork, ev.Repo),
 			"SOURCE_BRANCH_NAME": ev.Ref, "SOURCE_BRANCH_SHA": ev.Sha, "SOURCE_BRANCH_PROTECTED": "false",
 			"TARGET_BRANCH_NAME": mr.TargetBranch, "TARGET_BRANCH_SHA": mr.TargetSha, "DIFF_BASE_SHA": mr.TargetSha,
 			"LABELS": strings.Join(mr.Labels, ","), "EVENT_TYPE": "detached", "DRAFT": strconv.FormatBool(mr.Draft),
@@ -167,8 +168,12 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 		}
 	}
 	refType, refspec := "branch", "+refs/heads/"+p.Event.Ref+":refs/remotes/origin/"+p.Event.Ref
-	if p.Event.Tag {
+	switch {
+	case p.Event.Tag:
 		refType, refspec = "tag", "+refs/tags/"+p.Event.Ref+":refs/tags/"+p.Event.Ref
+	case p.Event.Fork != "" && p.Event.MergeRequest != nil:
+		// The fork's branch is not in this repository; its commits are, under the pull request's ref.
+		refspec = fmt.Sprintf("+refs/pull/%d/head:refs/remotes/origin/%s", p.Event.MergeRequest.IID, p.Event.Ref)
 	}
 	return map[string]any{
 		"id":              j.ID,
@@ -444,8 +449,8 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 // (forge < org < repo, all-env < env-specific). A key whose winning row is a secret
 // leaves public and is returned as a masked variable instead.
 func (s *Server) scopeVariables(p *pipeline.Pipeline, j *pipeline.Job, public map[string]string) []map[string]any {
-	if p.ForgeName == "" {
-		return nil
+	if p.ForgeName == "" || !p.Trusted() {
+		return nil // a fork's code that nobody approved gets no admin values
 	}
 	org, repo, _ := strings.Cut(p.Event.Repo, "/")
 	env := j.Spec.Environment

@@ -27,6 +27,8 @@ type Event struct {
 	Author *Author `json:",omitempty"`
 
 	// MergeRequest is set when the event is a change to a pull or merge request: Ref is its source branch.
+	// Fork is the source repository (owner/name) when the request comes from a fork: Ref is a branch of the fork.
+	Fork         string        `json:",omitempty"`
 	MergeRequest *MergeRequest `json:",omitempty"`
 	// OpenMergeRequests are the open requests whose source is Ref, for a push; GitLab's CI_OPEN_MERGE_REQUESTS.
 	OpenMergeRequests []int `json:",omitempty"`
@@ -50,7 +52,7 @@ type Author struct {
 	Avatar string `json:",omitempty"`
 }
 
-// MergeRequest is a pull request (GitHub) or merge request (GitLab) from a branch of the same repository.
+// MergeRequest is a pull request (GitHub) or merge request (GitLab).
 type MergeRequest struct {
 	IID          int
 	Title        string

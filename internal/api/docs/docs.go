@@ -15,6 +15,115 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/fork-policy": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Get the fork policy of a forge, organization or repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Organization",
+                        "name": "org",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Repository, with org",
+                        "name": "repo",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ForkPolicy"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "description": "An empty policy removes it, so the scope inherits its parent's.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Set the fork policy of a forge, organization or repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Organization",
+                        "name": "org",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Repository, with org",
+                        "name": "repo",
+                        "in": "query"
+                    },
+                    {
+                        "description": "Only policy is read",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.ForkPolicy"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/jobs": {
             "get": {
                 "produces": [
@@ -417,6 +526,47 @@ const docTemplate = `{
                 }
             }
         },
+        "/pipelines/{id}/approve": {
+            "post": {
+                "description": "Reads the fork's .gitlab-ci.yml and starts its jobs, with the admin's variables and secrets. Needs write access.",
+                "tags": [
+                    "pipelines"
+                ],
+                "summary": "Run a pipeline from a fork that waits for approval",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Pipeline ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "The pipeline is not waiting for approval",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/pipelines/{id}/cancel": {
             "post": {
                 "tags": [
@@ -670,6 +820,19 @@ const docTemplate = `{
                 }
             }
         },
+        "api.ForkPolicy": {
+            "type": "object",
+            "properties": {
+                "inherited": {
+                    "description": "What this scope gets from its parents when Policy is empty",
+                    "type": "string"
+                },
+                "policy": {
+                    "description": "Set on this scope; empty when it inherits",
+                    "type": "string"
+                }
+            }
+        },
         "api.Job": {
             "type": "object",
             "properties": {
@@ -906,6 +1069,10 @@ const docTemplate = `{
         "api.Pipeline": {
             "type": "object",
             "properties": {
+                "approval": {
+                    "description": "waiting or approved, for a pipeline from a fork that needed it",
+                    "type": "string"
+                },
                 "author": {
                     "description": "Who triggered the pipeline",
                     "allOf": [
@@ -932,6 +1099,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "forge": {
+                    "type": "string"
+                },
+                "fork": {
+                    "description": "Source repository of a merge request from a fork",
                     "type": "string"
                 },
                 "id": {
@@ -976,6 +1147,10 @@ const docTemplate = `{
         "api.PipelineDetail": {
             "type": "object",
             "properties": {
+                "approval": {
+                    "description": "waiting or approved, for a pipeline from a fork that needed it",
+                    "type": "string"
+                },
                 "author": {
                     "description": "Who triggered the pipeline",
                     "allOf": [
@@ -1005,6 +1180,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "forge": {
+                    "type": "string"
+                },
+                "fork": {
+                    "description": "Source repository of a merge request from a fork",
                     "type": "string"
                 },
                 "id": {

@@ -5,6 +5,7 @@ import { get, del, type ScopeVar, type ScopeSecret } from '../api.ts';
 import { forgeMeta } from '../forges.ts';
 import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
+import ForkPolicy from '../components/ForkPolicy.vue';
 import Heading from '../components/Heading.vue';
 import Icon from '../components/Icon.vue';
 import VarModal, { type VarModalState } from '../components/VarModal.vue';
@@ -244,6 +245,8 @@ function toggleReveal(id: number) {
       </table>
     </div>
   </template>
+
+  <ForkPolicy class="gl-mt-7" :forge="forge" :org="org || undefined" />
 
   <VarModal v-model="modal" :scope-params="scopeParams" @saved="load()" />
 </template>

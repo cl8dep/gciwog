@@ -346,9 +346,8 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 	if p.Action != "opened" && p.Action != "synchronize" && p.Action != "reopened" || p.Installation.ID == 0 {
 		return nil, nil
 	}
-	// A fork's code would run with the installation's token, which reaches more than the fork.
-	if pr.Head.Repo == nil || pr.Head.Repo.FullName != pr.Base.Repo.FullName {
-		slog.Info(fmt.Sprintf("github: %s#%d comes from a fork, not running it", pr.Base.Repo.FullName, p.Number))
+	// The head repository is gone when the fork was deleted: nothing to run.
+	if pr.Head.Repo == nil {
 		return nil, nil
 	}
 	mr := &forge.MergeRequest{IID: p.Number, Title: pr.Title, URL: pr.HTMLURL, TargetBranch: pr.Base.Ref, TargetSha: pr.Base.Sha, Draft: pr.Draft}
@@ -357,6 +356,9 @@ func (g *App) pullRequest(body []byte) (*forge.Event, error) {
 	}
 	ev := forge.Event{Repo: pr.Base.Repo.FullName, Ref: pr.Head.Ref, Sha: pr.Head.Sha, Scope: strconv.FormatInt(p.Installation.ID, 10),
 		DefaultBranch: p.Repository.DefaultBranch, MergeRequest: mr, Author: p.Sender.author()}
+	if pr.Head.Repo.FullName != pr.Base.Repo.FullName {
+		ev.Fork = pr.Head.Repo.FullName // its commits are reachable from the base repository as refs/pull/N/head
+	}
 	// The payload has no commit message; the pipeline shows the head commit like any other.
 	if c, err := g.commit(ev, pr.Head.Sha); err == nil {
 		ev.Title, ev.CommitAuthor, ev.CommitURL = c.title, c.author, c.url

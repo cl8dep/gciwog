@@ -233,7 +233,10 @@ func TestPullRequests(t *testing.T) {
 	if !reflect.DeepEqual(*ev, want) {
 		t.Fatalf("pull request:\n got %+v %+v\nwant %+v %+v", *ev, ev.MergeRequest, want, want.MergeRequest)
 	}
-	for name, body := range map[string]string{"closed": pr("closed", "acme/app"), "labeled": pr("labeled", "acme/app"), "fork": pr("opened", "mallory/app")} {
+	if ev, err := app.ParseWebhook(signed(pr("opened", "mallory/app"), "pull_request")); err != nil || ev == nil || ev.Fork != "mallory/app" || ev.Repo != "acme/app" {
+		t.Errorf("fork: %+v %v", ev, err)
+	}
+	for name, body := range map[string]string{"closed": pr("closed", "acme/app"), "labeled": pr("labeled", "acme/app")} {
 		if ev, err := app.ParseWebhook(signed(body, "pull_request")); err != nil || ev != nil {
 			t.Errorf("%s: %+v %v", name, ev, err)
 		}

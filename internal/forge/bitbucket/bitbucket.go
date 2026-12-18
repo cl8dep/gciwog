@@ -262,7 +262,9 @@ func (f *Forge) parsePR(body []byte) (*forge.Event, error) {
 	}
 	pr := p.PullRequest
 	if pr.Source.Repository.FullName != p.Repository.FullName {
-		slog.Info(fmt.Sprintf("bitbucket: %s#%d comes from a fork, not running it", p.Repository.FullName, pr.ID))
+		// ponytail: Bitbucket keeps a fork's commits out of the destination repository, so gciwog could not
+		// read, clone or report on them there. Supporting forks needs reads and clones from the fork itself.
+		slog.Info(fmt.Sprintf("bitbucket: %s#%d comes from a fork, which Bitbucket support does not run", p.Repository.FullName, pr.ID))
 		return nil, nil
 	}
 	return &forge.Event{

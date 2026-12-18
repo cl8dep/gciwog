@@ -11,6 +11,7 @@ export interface Pipeline {
   id: number; title: string; status: string; repo: string; ref: string; tag: boolean; sha: string
   commit_url?: string; author?: Author; source: string; forge?: string; error?: string
   created: string; finished?: string; duration: number; merge_request?: MergeRequest; job_count: number; stages: Stage[]
+  fork?: string; approval?: 'waiting' | 'approved'
 }
 export interface Job {
   id: number; name: string; stage: string; status: string; when: string; allow_failure: boolean; image?: string
@@ -26,6 +27,7 @@ export interface JobDetail extends Job {
   queued: number; exit_code?: number; attempt: number; tags: string[]; runner?: Runner; environment?: string
   artifacts: Artifact[]; log_expired?: boolean; pipeline: Pipeline; stage_jobs: Job[]; latest_id?: number; can_write: boolean
 }
+export interface ForkPolicy { policy: string; inherited: string }
 export interface PipelineDetail extends Pipeline { jobs: Job[]; upstream?: PipelineRef; can_write: boolean }
 export interface Trace { offset: number; size: number; next: number; content: string; complete: boolean }
 export interface CreatedRunner extends Runner { token: string; url: string }

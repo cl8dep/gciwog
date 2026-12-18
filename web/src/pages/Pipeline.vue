@@ -145,7 +145,7 @@ async function act(path: string) {
           For commit <Sha :sha="p.sha" :url="p.commit_url" cls="commit-sha-container" /> in <RepoName :forge="p.forge" :repo="p.repo" class="gl-font-bold gl-text-default" />
         </div>
         <div v-if="p.merge_request" class="gl-mb-3">
-          Related merge request <a :href="p.merge_request.url" class="gl-link">!{{ p.merge_request.iid }}</a> to merge <span class="ref-container">{{ p.ref }}</span> into
+          Related merge request <a :href="p.merge_request.url" class="gl-link">!{{ p.merge_request.iid }}</a> to merge <template v-if="p.fork"><span class="gl-font-bold gl-text-default">{{ p.fork }}</span>:</template><span class="ref-container">{{ p.ref }}</span> into
           <span class="ref-container">{{ p.merge_request.target_branch }}</span>
         </div>
         <div v-else class="gl-mb-3">In <span class="ref-container">{{ p.ref }}</span></div>
@@ -162,6 +162,19 @@ async function act(path: string) {
       </div>
     </header>
     <Alert v-if="failed" variant="danger" class="gl-mt-3">{{ failed }}</Alert>
+    <Alert v-if="p.approval === 'waiting'" variant="warning" title="Waiting for approval" class="gl-mt-3">
+      This pull request comes from the fork <strong>{{ p.fork }}</strong>. Nothing from it was read or run.
+      Review its changes first: running it gives its code this repository's variables and secrets.
+      <template v-if="p.can_write">
+        <div class="gl-mt-3">
+          <button type="button" class="btn gl-button btn-confirm btn-md" @click="act(`/pipelines/${p.id}/approve`)"><span class="gl-button-text">Approve and run</span></button>
+        </div>
+      </template>
+      <template v-else> Someone with write access to the repository can run it.</template>
+    </Alert>
+    <Alert v-else-if="p.fork && !p.approval" variant="info" class="gl-mt-3">
+      This pull request comes from the fork <strong>{{ p.fork }}</strong> and ran without approval, so it got no variables or secrets from the admin.
+    </Alert>
     <Alert v-if="p.error" variant="danger" title="Unable to create pipeline" class="gl-mt-3">
       <pre class="gl-mb-0 gl-whitespace-pre-wrap">{{ p.error }}</pre>
     </Alert>

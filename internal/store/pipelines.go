@@ -54,6 +54,8 @@ type pipelineRow struct {
 	CommitURL  string
 	CloneURL   string              // only for local pipelines; forge URLs carry short-lived tokens and are built per job
 	MergeReq   *forge.MergeRequest `gorm:"serializer:json;default:'null'"`
+	Fork       string              `gorm:"default:''"`
+	Approval   string              `gorm:"default:''"`
 	OpenMRs    []int               `gorm:"serializer:json;default:'null'"`
 	Name       string              `gorm:"default:''"`
 	Status     string              `gorm:"default:'';index"` // kept in step with the jobs, for filtering
@@ -72,7 +74,7 @@ func (s *Store) InsertPipeline(p *pipeline.Pipeline) error {
 			Source: p.Source, ParentJob: p.ParentJob, Variables: p.Variables, Scope: ev.Scope, Title: ev.Title,
 			Author: ev.CommitAuthor, Trigger: ev.Author, CommitURL: ev.CommitURL, CloneURL: p.CloneURL, Error: p.Error, Created: p.Created,
 			MergeReq: ev.MergeRequest, OpenMRs: ev.OpenMergeRequests, Name: p.Name, AutoCancel: p.AutoCancel,
-			Tag: ev.Tag, TagMessage: ev.TagMessage, Status: p.Status(),
+			Tag: ev.Tag, TagMessage: ev.TagMessage, Status: p.Status(), Fork: ev.Fork, Approval: p.Approval,
 		}).Error; err != nil {
 			return err
 		}
@@ -97,9 +99,9 @@ func (r *pipelineRow) trigger() *forge.Author {
 func (r *pipelineRow) pipeline() *pipeline.Pipeline {
 	return &pipeline.Pipeline{
 		ID: r.ID, ForgeName: r.Forge, CloneURL: r.CloneURL, Error: r.Error, Created: r.Created,
-		Source: r.Source, ParentJob: r.ParentJob, Variables: r.Variables, Name: r.Name, AutoCancel: r.AutoCancel,
+		Source: r.Source, ParentJob: r.ParentJob, Variables: r.Variables, Name: r.Name, AutoCancel: r.AutoCancel, Approval: r.Approval,
 		Event: forge.Event{Repo: r.Repo, Ref: r.Ref, Sha: r.Sha, DefaultBranch: r.DefBranch, Before: r.Before, Scope: r.Scope, Title: r.Title, CommitAuthor: r.Author, Author: r.trigger(), CommitURL: r.CommitURL,
-			MergeRequest: r.MergeReq, OpenMergeRequests: r.OpenMRs, Tag: r.Tag, TagMessage: r.TagMessage},
+			MergeRequest: r.MergeReq, OpenMergeRequests: r.OpenMRs, Tag: r.Tag, TagMessage: r.TagMessage, Fork: r.Fork},
 	}
 }
 
@@ -157,6 +159,25 @@ func (s *Store) Load() ([]*pipeline.Pipeline, error) {
 }
 
 // UpdatePipelineStatus records a pipeline's status, which follows from its jobs, so lists can filter on it.
+// ApprovePipeline saves what running a waiting pipeline from a fork gave it: its jobs, or the error that stopped it.
+func (s *Store) ApprovePipeline(p *pipeline.Pipeline) error {
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		// Select writes the zero values too; the struct keeps auto_cancel's JSON serializer.
+		if err := tx.Model(&pipelineRow{ID: p.ID}).Select("approval", "error", "name", "auto_cancel", "status").Updates(&pipelineRow{
+			Approval: p.Approval, Error: p.Error, Name: p.Name, AutoCancel: p.AutoCancel, Status: p.Status(),
+		}).Error; err != nil {
+			return err
+		}
+		for _, j := range p.Jobs {
+			row := toJobRow(j)
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) UpdatePipelineStatus(id int64, status string) error {
 	return s.db.Model(&pipelineRow{}).Where("id = ? AND status <> ?", id, status).Update("status", status).Error
 }

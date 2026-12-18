@@ -291,13 +291,12 @@ func TestPullRequests(t *testing.T) {
 	if !reflect.DeepEqual(*ev, want) {
 		t.Fatalf("pull request:\n got %+v\nwant %+v", *ev, want)
 	}
-	for name, body := range map[string]string{
-		"closed": pr("closed", "acme/app"),
-		"fork":   pr("opened", "mallory/app"),
-	} {
-		if ev, err := f.ParseWebhook(signed(body, "pull_request")); err != nil || ev != nil {
-			t.Errorf("%s: %+v %v", name, ev, err)
-		}
+	if ev, err := f.ParseWebhook(signed(pr("closed", "acme/app"), "pull_request")); err != nil || ev != nil {
+		t.Errorf("closed: %+v %v", ev, err)
+	}
+	// A fork's pull request goes on to the coordinator, which applies the fork policy.
+	if ev, err := f.ParseWebhook(signed(pr("opened", "mallory/app"), "pull_request")); err != nil || ev == nil || ev.Fork != "mallory/app" || ev.Repo != "acme/app" {
+		t.Errorf("fork: %+v %v", ev, err)
 	}
 	if open, err := f.OpenMergeRequests(forge.Event{Repo: "acme/app", Ref: "feature"}); err != nil || !reflect.DeepEqual(open, []int{3, 5}) {
 		t.Fatalf("open merge requests: %v %v", open, err)

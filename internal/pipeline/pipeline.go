@@ -151,6 +151,20 @@ type Pipeline struct {
 	Name       string            // workflow:name
 	AutoCancel AutoCancel        // workflow:auto_cancel
 	Prefix     string            // commit status prefix for a child pipeline; not persisted
+	// Approval is Waiting or Approved for a merge request from a fork that needs someone to run it, else empty.
+	Approval string
+}
+
+// Approval states of a pipeline from a fork.
+const (
+	Waiting  = "waiting"
+	Approved = "approved"
+)
+
+// Trusted tells whether p may use the admin's variables and secrets and start other projects' pipelines:
+// it does not come from a fork, or someone with write access ran it.
+func (p *Pipeline) Trusted() bool {
+	return p.Event.Fork == "" || p.Approval == Approved
 }
 
 // Current returns the jobs that count: every job but the attempts that were retried.
@@ -167,6 +181,9 @@ func (p *Pipeline) Current() []*Job {
 func (p *Pipeline) Status() string {
 	if p.Error != "" {
 		return Failed
+	}
+	if p.Approval == Waiting {
+		return Manual
 	}
 	return status(p.Current())
 }

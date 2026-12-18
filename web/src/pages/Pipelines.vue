@@ -102,6 +102,9 @@ useEvents('pipeline', (data) => {
                   <Icon name="merge-request" cls="s12 gl-fill-icon-subtle" />
                   <span class="gl-font-monospace gl-text-sm gl-text-subtle">!{{ p.merge_request.iid }}</span>
                 </a>
+                <span v-if="p.fork" class="gl-inline-flex gl-items-center gl-gap-1 gl-rounded-base gl-px-2 gl-bg-strong" :title="`From the fork ${p.fork}`">
+                  <Icon name="fork" cls="s12 gl-fill-icon-subtle" /><span class="gl-text-sm gl-text-subtle">fork</span>
+                </span>
                 <span v-if="p.source === 'parent_pipeline'" class="gl-inline-flex gl-items-center gl-gap-1 gl-rounded-base gl-px-2 gl-bg-strong" title="Started by a trigger job of a pipeline in the same project">
                   <Icon name="file-tree" cls="s12 gl-fill-icon-subtle" /><span class="gl-text-sm gl-text-subtle">child</span>
                 </span>

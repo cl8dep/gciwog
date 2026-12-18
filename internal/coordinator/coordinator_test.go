@@ -42,6 +42,7 @@ type fakeForge struct {
 	statuses   []string
 	releases   []forge.Release
 	releaseErr error
+	reads      int // ReadFile calls
 }
 
 func (f *fakeForge) CreateRelease(_ forge.Event, r forge.Release) (string, error) {
@@ -66,6 +67,9 @@ func (f *fakeForge) ParseWebhook(r *http.Request) (*forge.Event, error) {
 
 func (f *fakeForge) OpenMergeRequests(forge.Event) ([]int, error) { return f.open, nil }
 func (f *fakeForge) ReadFile(ev forge.Event, path string) ([]byte, error) {
+	f.mu.Lock()
+	f.reads++
+	f.mu.Unlock()
 	if data, ok := f.files[ev.Repo+":"+path]; ok {
 		return []byte(data), nil
 	}

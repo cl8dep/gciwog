@@ -33,6 +33,7 @@ type Control interface {
 	Retry(id int64) error
 	Cancel(id int64) error
 	CancelPipeline(id int64) error
+	Approve(id int64) error
 	ReadRunners(fn func([]*store.Runner))
 	CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error)
 	DeleteRunner(id int64) error
@@ -63,6 +64,7 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURL
 	s.forgeRoutes(g.Group("/", admin))
 	s.scopeRoutes(g.Group("/", admin))
 	s.environmentRoutes(g.Group("/", admin))
+	s.forkPolicyRoutes(g.Group("/", admin))
 	s.runnerRoutes(g.Group("/runners", admin))
 	g.GET("/events", s.streamEvents)
 }
