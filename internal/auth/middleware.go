@@ -16,6 +16,10 @@ func (a *Auth) API(c *gin.Context) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "cross-site request"})
 		return
 	}
+	if a.ReadOnly && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "this instance is read-only"})
+		return
+	}
 	u, status, msg := a.user(r)
 	if u == nil {
 		// The same body as every API error, so the app can show why.
@@ -41,6 +45,9 @@ func (a *Auth) origin(r *http.Request) string {
 
 // user finds who makes r, or returns nil with the status and message to answer with.
 func (a *Auth) user(r *http.Request) (*User, int, string) {
+	if a.ReadOnly {
+		return &User{Name: "Guest", ReadOnly: true}, 0, ""
+	}
 	if !a.Enabled() {
 		return &User{Login: "local", Name: "Local", Admin: true, Local: true}, 0, ""
 	}

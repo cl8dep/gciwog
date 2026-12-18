@@ -1362,6 +1362,10 @@ const docTemplate = `{
                 },
                 "name": {
                     "type": "string"
+                },
+                "read_only": {
+                    "description": "Read-only mode: everyone is a guest who only reads",
+                    "type": "boolean"
                 }
             }
         }
