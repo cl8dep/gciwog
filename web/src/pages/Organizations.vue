@@ -90,7 +90,7 @@ async function save() {
         </td>
         <td role="cell" data-label="Actions">
           <div class="gl-flex gl-justify-end gl-gap-2">
-            <RouterLink :to="`/admin/forges/${encodeURIComponent(o.forge)}/orgs/${encodeURIComponent(o.name)}/variables`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Variables</span></RouterLink>
+            <RouterLink :to="`/admin/forges/${encodeURIComponent(o.forge)}/orgs/${encodeURIComponent(o.name)}/settings`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Settings</span></RouterLink>
             <RouterLink :to="`/admin/repos?forge=${encodeURIComponent(o.forge)}&org=${encodeURIComponent(o.name)}`" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Repositories</span></RouterLink>
           </div>
         </td>

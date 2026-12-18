@@ -13,7 +13,7 @@ const forge = computed(() => String(route.query.forge ?? ''));
 const org = computed(() => String(route.query.org ?? ''));
 const repo = computed(() => String(route.query.repo ?? ''));
 
-const tab = ref<'variables' | 'environments' | 'forks'>('variables');
+const tab = ref<'variables' | 'environments' | 'settings'>('variables');
 
 // — Variables & Secrets —
 const vars = ref<ScopeVar[]>([]);
@@ -208,7 +208,7 @@ function toggleEnv(id: number) {
   <div class="gl-mb-6" style="border-bottom:2px solid #dcdcde">
     <nav class="gl-flex" aria-label="Repository settings tabs">
       <button
-        v-for="t in [{ key: 'variables', label: 'Variables', disabled: false }, { key: 'environments', label: 'Environments', disabled: false }, { key: 'forks', label: 'Fork pull requests', disabled: false }]"
+        v-for="t in [{ key: 'variables', label: 'Variables', disabled: false }, { key: 'environments', label: 'Environments', disabled: false }, { key: 'settings', label: 'Settings', disabled: false }]"
         :key="t.key"
         class="gl-px-4 gl-py-3 gl-bg-transparent gl-border-0 gl-text-sm"
         :style="tab === t.key
@@ -345,7 +345,7 @@ function toggleEnv(id: number) {
     </template>
   </template>
 
-  <ForkPolicy v-if="tab === 'forks'" :forge="forge" :org="org" :repo="repo" />
+  <ForkPolicy v-if="tab === 'settings'" :forge="forge" :org="org" :repo="repo" />
 
   <!-- Environments tab -->
   <template v-if="tab === 'environments'">

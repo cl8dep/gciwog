@@ -5,8 +5,6 @@ import { get, del, type ScopeVar, type ScopeSecret } from '../api.ts';
 import { forgeMeta } from '../forges.ts';
 import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
-import ForkPolicy from '../components/ForkPolicy.vue';
-import Heading from '../components/Heading.vue';
 import Icon from '../components/Icon.vue';
 import VarModal, { type VarModalState } from '../components/VarModal.vue';
 
@@ -98,19 +96,8 @@ function toggleReveal(id: number) {
 </script>
 
 <template>
-  <Heading title="CI/CD Variables">
-    <template #actions>
-      <button class="btn gl-button btn-confirm btn-md" @click="openAdd()">
-        <span class="gl-button-text">Add variable</span>
-      </button>
-    </template>
-    Variables and secrets are injected into every job within their scope. Secrets are encrypted at rest and their value is never returned by the API.
-  </Heading>
-
   <div class="gl-flex gl-items-center gl-gap-2 gl-mb-5">
-    <RouterLink v-if="org" :to="`/admin/forges/${forge}/variables`" class="gl-link gl-font-monospace">{{ forgeLabel(forge) }}</RouterLink>
-    <span v-if="org" class="gl-text-subtle">/</span>
-    <span class="gl-font-monospace gl-font-bold">{{ org || forgeLabel(forge) }}</span>
+    <p class="gl-text-subtle gl-m-0 gl-grow">Variables and secrets are injected into every job within this scope. Secrets are encrypted at rest and their value is never returned by the API.</p>
     <button
       v-if="org"
       class="btn gl-button btn-sm btn-icon gl-ml-2"
@@ -120,6 +107,9 @@ function toggleReveal(id: number) {
       @click="showInherited = !showInherited"
     >
       <Icon name="eye" cls="s16 gl-fill-current gl-button-icon" />
+    </button>
+    <button class="btn gl-button btn-confirm btn-md gl-shrink-0" @click="openAdd()">
+      <span class="gl-button-text">Add variable</span>
     </button>
   </div>
 
@@ -245,8 +235,6 @@ function toggleReveal(id: number) {
       </table>
     </div>
   </template>
-
-  <ForkPolicy class="gl-mt-7" :forge="forge" :org="org || undefined" />
 
   <VarModal v-model="modal" :scope-params="scopeParams" @saved="load()" />
 </template>
