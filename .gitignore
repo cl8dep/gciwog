@@ -26,3 +26,5 @@ web/public/vendor/
 web/dist/*
 !web/dist/.gitkeep
 gciwog.yaml
+/gciwog
+*.db
