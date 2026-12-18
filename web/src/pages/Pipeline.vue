@@ -172,6 +172,10 @@ async function act(path: string) {
       </template>
       <template v-else> Someone with write access to the repository can run it.</template>
     </Alert>
+    <Alert v-else-if="p.approval === 'approved' && !p.job_count && !p.error" variant="info" class="gl-mt-3">
+      Approved, but nothing ran: the rules of <code>.gitlab-ci.yml</code> leave no job in this merge request pipeline.
+      Jobs without <code>rules</code> only run in branch pipelines; add a rule such as <code>if: $CI_PIPELINE_SOURCE == "merge_request_event"</code>.
+    </Alert>
     <Alert v-else-if="p.fork && !p.approval" variant="info" class="gl-mt-3">
       This pull request comes from the fork <strong>{{ p.fork }}</strong> and ran without approval, so it got no variables or secrets from the admin.
     </Alert>

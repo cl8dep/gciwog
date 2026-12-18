@@ -185,6 +185,9 @@ func (p *Pipeline) Status() string {
 	if p.Approval == Waiting {
 		return Manual
 	}
+	if len(p.Jobs) == 0 {
+		return Skipped // only an approved pipeline from a fork can be left with nothing to run
+	}
 	return status(p.Current())
 }
 

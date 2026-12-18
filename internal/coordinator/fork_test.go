@@ -45,6 +45,23 @@ func pipelineStatus(t *testing.T, srv *coordinator.Server, id int64) (string, in
 	return "", 0, ""
 }
 
+// waitStatus waits for the forge to get a commit status, which is sent in the background.
+func waitStatus(t *testing.T, f *fakeForge, want string) {
+	t.Helper()
+	for range 200 {
+		f.mu.Lock()
+		ok := slices.Contains(f.statuses, want)
+		f.mu.Unlock()
+		if ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t.Errorf("no status %s: %v", want, f.statuses)
+}
+
 // Use case: an outside contributor opens a pull request from a fork. By default nothing runs; with the
 // approval policy the pipeline waits, reads nothing from the fork, and runs with the secrets once a
 // maintainer approves it.
@@ -83,10 +100,8 @@ func TestForkApproval(t *testing.T) {
 	if f.reads != reads {
 		t.Errorf("the fork's files were read before approval")
 	}
-	if !slices.Contains(f.statuses, "gciwog-mr=pending") {
-		t.Errorf("statuses: %v", f.statuses)
-	}
 	f.mu.Unlock()
+	waitStatus(t, f, "gciwog-mr=pending")
 	if r.take() != nil {
 		t.Fatal("a job ran before approval")
 	}
@@ -110,11 +125,7 @@ func TestForkApproval(t *testing.T) {
 			t.Errorf("%s=%q, want %q", k, got, want)
 		}
 	}
-	f.mu.Lock()
-	if !slices.Contains(f.statuses, "gciwog-mr=success") {
-		t.Errorf("the waiting status was not cleared: %v", f.statuses)
-	}
-	f.mu.Unlock()
+	waitStatus(t, f, "gciwog-mr=success") // the waiting status is cleared
 
 	// Restarting keeps the approval and the fork.
 	var reloaded *pipeline.Pipeline
@@ -207,4 +218,21 @@ func TestForkAPI(t *testing.T) {
 	if p, _ := st.EffectiveForkPolicy("fake", "acme", "app"); p != store.ForkAlways {
 		t.Errorf("the repository inherits %q, want always from its organization", p)
 	}
+}
+
+// Use case: a maintainer approves a fork whose .gitlab-ci.yml has no job for merge requests. Nothing
+// runs, and the pull request is not marked failed, as GitLab would have made no pipeline at all.
+func TestForkApprovedNothingToRun(t *testing.T) {
+	f := &fakeForge{config: "test: {script: [x]}\n", event: forkEvent()} // no rules: branch pipelines only
+	srv, ts, st, _ := newKeyedServer(t, f)
+	st.SetForkPolicy("fake", "", "", store.ForkApproval)
+	runner{t, ts.URL, ""}.do("POST", "/hooks/fake", "", nil, nil)
+	pipelineStatus(t, srv, 1)
+	if err := srv.Approve(1); err != nil {
+		t.Fatal(err)
+	}
+	if status, jobs, approval := pipelineStatus(t, srv, 1); status != pipeline.Skipped || jobs != 0 || approval != pipeline.Approved {
+		t.Errorf("pipeline: %s, %d jobs, approval %q", status, jobs, approval)
+	}
+	waitStatus(t, f, "gciwog-mr=skipped")
 }

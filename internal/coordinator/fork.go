@@ -61,17 +61,20 @@ func (s *Server) Approve(id int64) error {
 	if err == nil {
 		cfg, err = pipeline.ParseConfig(data, s.parseContext(p, f))
 	}
-	switch {
-	case errors.Is(err, forge.ErrNotFound):
+	if errors.Is(err, forge.ErrNotFound) {
 		err = fmt.Errorf("%s not found", ConfigPath)
-	case errors.Is(err, pipeline.ErrFiltered): // e.g. "the rules exclude every job"
-		err = errors.New("nothing to run: " + strings.TrimPrefix(err.Error(), pipeline.ErrFiltered.Error()+": "))
+	}
+	// The rules leaving nothing to run is no failure: GitLab would not have created the pipeline at all.
+	nothing := errors.Is(err, pipeline.ErrFiltered)
+	if nothing {
+		err = nil
 	}
 
 	s.mu.Lock()
-	if err != nil {
+	switch {
+	case err != nil:
 		p.Error = err.Error()
-	} else {
+	case cfg != nil:
 		p.Apply(cfg)
 	}
 	if err := s.addJobs(p, s.store.ApprovePipeline); err != nil {
@@ -87,11 +90,14 @@ func (s *Server) Approve(id int64) error {
 	slog.Info(fmt.Sprintf("pipeline %d: approved, %d jobs %s", p.ID, len(p.Jobs), p.Error))
 
 	state, desc := pipeline.Success, "Approved"
-	if p.Error != "" {
+	switch {
+	case p.Error != "":
 		state, desc = pipeline.Failed, p.Error
+	case nothing:
+		state, desc = pipeline.Skipped, "Approved, but the rules leave nothing to run"
 	}
 	s.setStatus(p, forge.Status{Context: strings.TrimSuffix(prefix(p), "/"), State: state, Description: desc, TargetURL: s.pipelineURL(p)})
-	if p.Error == "" {
+	if p.Error == "" && !nothing {
 		s.ready(p)
 	}
 	return nil
