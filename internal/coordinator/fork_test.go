@@ -215,8 +215,17 @@ func TestForkAPI(t *testing.T) {
 			t.Errorf("%s %s %s: %d, want %d", c.method, c.path, c.body, got, c.want)
 		}
 	}
-	if p, _ := st.EffectiveForkPolicy("fake", "acme", "app"); p != store.ForkAlways {
-		t.Errorf("the repository inherits %q, want always from its organization", p)
+	for path, want := range map[string]string{
+		"forge=fake":                   `{"policy":"approval","inherited":"never"}`,
+		"forge=fake&org=acme":          `{"policy":"always","inherited":"approval"}`,
+		"forge=fake&org=acme&repo=app": `{"policy":"","inherited":"always"}`, // what the settings page shows
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/fork-policy?"+path, nil)
+		w := httptest.NewRecorder()
+		rt.ServeHTTP(w, req)
+		if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != want {
+			t.Errorf("GET %s: %d %s, want %s", path, w.Code, got, want)
+		}
 	}
 }
 
