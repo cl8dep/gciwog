@@ -3,9 +3,11 @@ package coordinator_test
 import (
 	"archive/zip"
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
@@ -106,7 +108,8 @@ type takenJob struct {
 		Refspecs []string `json:"refspecs"`
 	} `json:"git_info"`
 	Variables []struct {
-		Key, Value string
+		Key, Value     string
+		Public, Masked bool
 	} `json:"variables"`
 	Dependencies []struct {
 		ID            int64  `json:"id"`
@@ -215,7 +218,7 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
 		dbPath = dsn // a postgres URL; the caller empties it between tests
 	}
-	st, err := store.Open(dbPath)
+	st, err := store.Open(dbPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +236,7 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	}
 	a := auth.New(logins, st, admins, "http://ci")
 	a.Routes(mux)
-	api.Routes(mux, st, srv, a)
+	api.Routes(mux, st, srv, a, nil)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	return srv, ts
@@ -1162,5 +1165,213 @@ func TestJobTokenLimits(t *testing.T) {
 	}
 	if resp := r.do("POST", id+"/artifacts", job.Token, nil, nil); resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("artifacts after the job finished: %d", resp.StatusCode)
+	}
+}
+
+// newKeyedServer is newServer with a secrets key, returning the store to seed scope data
+// and its database file for tests that corrupt rows.
+func newKeyedServer(t *testing.T, f *fakeForge) (*coordinator.Server, *httptest.Server, *store.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "ci.db"), bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := coordinator.New(coordinator.Options{PublicURL: "http://ci", ArtifactsDir: filepath.Join(dir, "artifacts"),
+		Forges: map[string]forge.Forge{"fake": f}, Store: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := gin.New()
+	srv.Routes(mux)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(func() { ts.Close(); st.Close() })
+	return srv, ts, st, filepath.Join(dir, "ci.db")
+}
+
+type payloadVar struct {
+	values []string
+	masked bool
+}
+
+func payloadVars(j *takenJob) map[string]payloadVar {
+	out := map[string]payloadVar{}
+	for _, kv := range j.Variables {
+		pv := out[kv.Key]
+		pv.values = append(pv.values, kv.Value)
+		pv.masked = kv.Masked
+		out[kv.Key] = pv
+	}
+	return out
+}
+
+// Use case: one push runs jobs in no environment, staging and production, plus a
+// multi-project trigger. Variables and secrets overlap at forge, org and repo level,
+// with and without environment scope. Each job must receive exactly its effective set.
+func TestScopedVariablesAcrossPipelineJobs(t *testing.T) {
+	f := &fakeForge{config: `
+build: {script: [x], variables: {FROM_YAML: yaml, SHARED: yaml}}
+deploy_staging: {script: [x], environment: staging}
+deploy_prod: {script: [x], environment: {name: production, url: "https://example.com"}}
+release:
+  trigger: {project: acme/deployer}
+  variables: {PASSED_DOWN: "yes"}
+`, files: map[string]string{"acme/deployer:.gitlab-ci.yml": "deployer-job: {script: [d]}\n"}}
+	srv, ts, st, _ := newKeyedServer(t, f)
+
+	v := func(org, repo, env, key, value string) {
+		t.Helper()
+		if err := st.CreateScopeVar(&store.ScopeVar{Forge: "fake", Org: org, Repo: repo, Env: env, Key: key, Value: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sec := func(org, repo, env, key, value string) {
+		t.Helper()
+		if err := st.CreateScopeSecret(&store.ScopeSecret{Forge: "fake", Org: org, Repo: repo, Env: env, Key: key, Value: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// forge level
+	v("", "", "", "TOKEN", "forge-public")
+	v("", "", "", "SHARED", "forge")
+	v("", "", "", "LEVEL", "forge")
+	v("", "", "", "REGION", "forge")
+	sec("", "", "", "DB_PASS", "forge-secret")
+	// org level: a secret replaces a forge var
+	v("acme", "", "", "LEVEL", "org")
+	sec("acme", "", "", "REGION", "org-secret")
+	// repo level, with environment scope
+	v("acme", "app", "", "LEVEL", "app")
+	v("acme", "app", "production", "LEVEL", "app-prod")
+	v("acme", "app", "staging", "STAGING_ONLY", "s")
+	v("acme", "app", "", "DB_PASS", "app-public-pass")       // a var replaces the forge secret...
+	sec("acme", "app", "production", "DB_PASS", "prod-pass") // ...and a prod secret replaces that var
+	sec("acme", "app", "", "TOKEN", "app-secret")
+	// Same level: an all-env secret loses to a production var, even though secrets load after vars.
+	sec("acme", "app", "", "API_KEY", "app-secret-key")
+	v("acme", "app", "production", "API_KEY", "prod-public-key")
+	v("acme", "deployer", "", "LEVEL", "deployer")
+	// never reach acme/app or acme/deployer
+	v("other", "app", "", "LEAK", "other-org")
+	v("acme", "app2", "", "LEAK", "sibling-repo")
+	if err := st.CreateScopeVar(&store.ScopeVar{Forge: "elsewhere", Key: "LEAK", Value: "other-forge"}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	if resp := r.do("POST", "/hooks/fake", "", nil, nil); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("webhook: %d", resp.StatusCode)
+	}
+	waitReady(t, srv, 2)
+	jobs := map[string]map[string]payloadVar{}
+	for j := r.take(); j != nil; j = r.take() {
+		jobs[j.JobInfo.Name] = payloadVars(j)
+	}
+	if len(jobs) != 4 {
+		t.Fatalf("jobs taken: %v", slices.Collect(maps.Keys(jobs)))
+	}
+
+	type want struct {
+		value  string
+		masked bool
+	}
+	expect := map[string]map[string]want{
+		"build": {
+			"TOKEN": {"app-secret", true}, "SHARED": {"forge", false}, "FROM_YAML": {"yaml", false},
+			"LEVEL": {"app", false}, "REGION": {"org-secret", true}, "DB_PASS": {"app-public-pass", false},
+		},
+		"deploy_staging": {
+			"LEVEL": {"app", false}, "STAGING_ONLY": {"s", false}, "DB_PASS": {"app-public-pass", false},
+			"API_KEY":             {"app-secret-key", true},
+			"CI_ENVIRONMENT_NAME": {"staging", false},
+		},
+		"deploy_prod": {
+			"LEVEL": {"app-prod", false}, "DB_PASS": {"prod-pass", true}, "TOKEN": {"app-secret", true},
+			"API_KEY":             {"prod-public-key", false},
+			"CI_ENVIRONMENT_NAME": {"production", false},
+		},
+		"deployer-job": {
+			"LEVEL": {"deployer", false}, "TOKEN": {"forge-public", false}, "REGION": {"org-secret", true},
+			"DB_PASS": {"forge-secret", true}, "PASSED_DOWN": {"yes", false},
+		},
+	}
+	for job, keys := range expect {
+		got := jobs[job]
+		for k, w := range keys {
+			if pv := got[k]; len(pv.values) != 1 || pv.values[0] != w.value || pv.masked != w.masked {
+				t.Errorf("%s: %s = %v masked=%v, want exactly %q masked=%v", job, k, pv.values, pv.masked, w.value, w.masked)
+			}
+		}
+		for _, k := range []string{"LEAK"} {
+			if _, ok := got[k]; ok {
+				t.Errorf("%s: %s must not reach this job", job, k)
+			}
+		}
+	}
+	for _, job := range []string{"build", "deploy_prod", "deployer-job"} {
+		if _, ok := jobs[job]["STAGING_ONLY"]; ok {
+			t.Errorf("%s: STAGING_ONLY must only reach staging jobs", job)
+		}
+	}
+
+	// The webhook registered the repos it saw, so they show up in the admin lists.
+	repos, err := st.ListAllRepos()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, rp := range repos {
+		names = append(names, rp.Org+"/"+rp.Name)
+	}
+	if !slices.Contains(names, "acme/app") {
+		t.Errorf("registered repos: %v", names)
+	}
+}
+
+// Use case: without a secret key and scope data, jobs still run.
+func TestJobRunsWithoutSecretKey(t *testing.T) {
+	f := &fakeForge{config: "job: {script: [x]}\n"}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	if j := r.take(); j == nil {
+		t.Fatal("job must run without scope data or key")
+	}
+}
+
+// Use case: a secret that stops decrypting while the server runs is logged, and the
+// job still runs with its plain variables instead of failing to be handed out.
+func TestCorruptedSecretAtJobTime(t *testing.T) {
+	f := &fakeForge{config: "job: {script: [x]}\n"}
+	srv, ts, st, dbPath := newKeyedServer(t, f)
+	if err := st.CreateScopeVar(&store.ScopeVar{Forge: "fake", Key: "PLAIN", Value: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateScopeSecret(&store.ScopeSecret{Forge: "fake", Key: "BROKEN", Value: "v"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("UPDATE scope_secrets SET encrypted_value = x'01'"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	j := r.take()
+	if j == nil {
+		t.Fatal("job must still be handed out")
+	}
+	got := payloadVars(j)
+	if got["PLAIN"].values == nil {
+		t.Error("plain variables must still be injected")
+	}
+	if _, ok := got["BROKEN"]; ok {
+		t.Error("an undecryptable secret must not be injected")
 	}
 }

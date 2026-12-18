@@ -15,6 +15,30 @@ database: data/gciwog.db
 # Directory for uploaded job artifacts. Deleted after the job's expire_in (30 days by default).
 artifacts_dir: data/artifacts
 
+# ── CI variables and secrets ──────────────────────────────────────────────────
+# Admins manage them in the UI (Admin > Forges / Organizations / Repositories).
+# Each one belongs to a forge, an org or a repo, and a repo variable can be
+# limited to one of the repo's environments (Repositories > Settings > Environments).
+# A job gets every value whose scope contains it. When the same key is set more
+# than once, the most specific one wins:
+#   forge < org < repo, and within a level an environment value beats an "All" one.
+# Admin values also override `variables:` in .gitlab-ci.yml. An environment value
+# reaches only jobs whose `environment:` name matches it exactly (case-sensitive).
+# Keys must be shell names (letters, digits, _); CI and CI_* are reserved.
+#
+# Secrets are encrypted at rest with AES-256-GCM, masked in job logs, and never
+# returned by the API. They need a 32-byte key, hex-encoded. Generate one with:
+#   openssl rand -hex 32
+# Set it inline with secret_key, or keep it outside this file with secret_key_file
+# (a file holding just the hex key; chmod 600 it). Use one or the other, not both.
+# Env: SECRET_KEY / SECRET_KEY_FILE. With neither, secrets are disabled and plain
+# variables still work.
+# gciwog refuses to start when the key is malformed, the file is missing or empty,
+# or the key cannot decrypt the secrets already stored (missing or rotated key).
+# Back the key up: losing it makes every stored secret unreadable.
+# secret_key: ""
+# secret_key_file: /etc/gciwog/secret.key
+
 logging:
   # Log level: debug, info, warn, error. Default: info.
   level: info

@@ -15,11 +15,13 @@ import (
 )
 
 type Store struct {
-	db *gorm.DB
+	db        *gorm.DB
+	secretKey []byte // AES-256 key for scope secrets; nil when not configured
 }
 
 // Open connects to dsn: a postgres:// URL, or else the path of a SQLite file, created with its directory if needed.
-func Open(dsn string) (*Store, error) {
+// secretKey is an optional 32-byte key for encrypting scope secrets; pass nil to disable secret storage.
+func Open(dsn string, secretKey []byte) (*Store, error) {
 	sqliteFile := !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://")
 	dialect := postgres.Open(dsn)
 	if sqliteFile {
@@ -28,11 +30,11 @@ func Open(dsn string) (*Store, error) {
 		}
 		dialect = sqlite.Open("file:" + dsn + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	}
-	db, err := gorm.Open(dialect, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(dialect, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent), TranslateError: true})
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db}
+	s := &Store{db: db, secretKey: secretKey}
 	if sqliteFile {
 		sqlDB, err := db.DB()
 		if err != nil {
@@ -40,7 +42,7 @@ func Open(dsn string) (*Store, error) {
 		}
 		sqlDB.SetMaxOpenConns(1) // SQLite has one writer; serializing avoids SQLITE_BUSY
 	}
-	if err := db.AutoMigrate(&pipelineRow{}, &jobRow{}, &traceChunk{}, &Runner{}, &sessionRow{}, &reportRow{}, &Delivery{}, &ServerLog{}); err != nil {
+	if err := db.AutoMigrate(&pipelineRow{}, &jobRow{}, &traceChunk{}, &Runner{}, &sessionRow{}, &reportRow{}, &Delivery{}, &ServerLog{}, &ScopeVar{}, &ScopeSecret{}, &Org{}, &Repo{}, &Environment{}); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

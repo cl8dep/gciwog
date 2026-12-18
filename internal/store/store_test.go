@@ -1,6 +1,9 @@
 package store_test
 
 import (
+	"bytes"
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +16,7 @@ import (
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	s, err := store.Open(filepath.Join(t.TempDir(), "test.db"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +27,7 @@ func openStore(t *testing.T) *store.Store {
 func TestOpen(t *testing.T) { openStore(t) }
 
 func TestOpenInvalidPath(t *testing.T) {
-	_, err := store.Open("/nonexistent/path/that/cannot/be/created/db")
+	_, err := store.Open("/nonexistent/path/that/cannot/be/created/db", nil)
 	if err == nil {
 		t.Error("expected error for uncreateable path")
 	}
@@ -188,5 +191,177 @@ func TestSession(t *testing.T) {
 	s.CreateSession(expired)
 	if got2, _ := s.Session("sess2"); got2 != nil {
 		t.Error("expired session should return nil")
+	}
+}
+
+func TestEnvironment_CRUD(t *testing.T) {
+	s := openStore(t)
+	e := &store.Environment{Forge: "f", Org: "o", Repo: "r", Name: "staging", Description: "pre-prod"}
+	if err := s.CreateEnvironment(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateEnvironment(&store.Environment{Forge: "f", Org: "o", Repo: "r", Name: "staging"}); err == nil {
+		t.Fatal("duplicate name in the same repo must fail")
+	}
+	if err := s.UpdateEnvironment(e.ID, "updated"); err != nil {
+		t.Fatal(err)
+	}
+	envs, err := s.ListEnvironments("f", "o", "r")
+	if err != nil || len(envs) != 1 || envs[0].Description != "updated" {
+		t.Fatalf("got %+v, %v", envs, err)
+	}
+	if err := s.DeleteEnvironment(e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if envs, _ := s.ListEnvironments("f", "o", "r"); len(envs) != 0 {
+		t.Fatalf("expected empty, got %d", len(envs))
+	}
+}
+
+func TestScopeSecret_BlankUpdateKeepsValueAndWrongKeyFails(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "s.db")
+	s, err := store.Open(dbPath, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss := &store.ScopeSecret{Forge: "f", Org: "o", Repo: "r", Key: "TOKEN", Value: "original"}
+	if err := s.CreateScopeSecret(ss); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateScopeSecret(ss.ID, "TOKEN", "", "prod"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ScopeSecrets("f", "o", "r", "prod")
+	if err != nil || len(got) != 1 || got[0].Value != "original" || got[0].Env != "prod" {
+		t.Fatalf("after blank update: %+v, %v", got, err)
+	}
+	list, _ := s.ListScopeSecrets("f", "o", "r")
+	if len(list) != 1 || list[0].Value != "" || list[0].EncryptedValue != nil {
+		t.Fatalf("list must not carry secret material: %+v", list)
+	}
+	s.Close()
+
+	other, err := store.Open(dbPath, bytes.Repeat([]byte{2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ScopeSecrets("f", "o", "r", "prod"); err == nil {
+		t.Fatal("decrypting with a different key must fail")
+	}
+	if err := other.CheckSecretKey(); err == nil {
+		t.Fatal("startup check must reject a rotated key")
+	}
+	other.Close()
+
+	none, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := none.CheckSecretKey(); err == nil {
+		t.Fatal("startup check must reject a missing key while secrets are stored")
+	}
+	none.Close()
+
+	right, err := store.Open(dbPath, bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer right.Close()
+	if err := right.CheckSecretKey(); err != nil {
+		t.Fatalf("right key: %v", err)
+	}
+}
+
+func TestCheckSecretKey_EmptyStore(t *testing.T) {
+	if err := openStore(t).CheckSecretKey(); err != nil {
+		t.Fatalf("no secrets and no key must start: %v", err)
+	}
+}
+
+// Use case: secrets cannot be written without a key, and reads degrade to "no secrets".
+func TestScopeSecrets_WithoutKey(t *testing.T) {
+	s := openStore(t)
+	if err := s.CreateScopeSecret(&store.ScopeSecret{Forge: "f", Key: "K", Value: "v"}); !errors.Is(err, store.ErrNoSecretKey) {
+		t.Errorf("create: %v", err)
+	}
+	if err := s.UpdateScopeSecret(1, "K", "v", ""); !errors.Is(err, store.ErrNoSecretKey) {
+		t.Errorf("update: %v", err)
+	}
+	if got, err := s.ScopeSecrets("f", "", "", ""); got != nil || err != nil {
+		t.Errorf("read: %v %v", got, err)
+	}
+	if v, err := s.GetScopeSecret(42); v != nil || err != nil {
+		t.Errorf("get missing: %v %v", v, err)
+	}
+	if v, err := s.GetScopeVar(42); v != nil || err != nil {
+		t.Errorf("get missing var: %v %v", v, err)
+	}
+}
+
+// Use case: a corrupted ciphertext is reported, never returned as garbage.
+func TestScopeSecrets_CorruptedCiphertext(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "c.db")
+	key := bytes.Repeat([]byte{3}, 32)
+	s, err := store.Open(dbPath, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateScopeSecret(&store.ScopeSecret{Forge: "f", Key: "K", Value: "v"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec("UPDATE scope_secrets SET encrypted_value = x'01'"); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+	if _, err := s.ScopeSecrets("f", "", "", ""); err == nil {
+		t.Error("short ciphertext must fail to decrypt")
+	}
+	if err := s.CheckSecretKey(); err == nil {
+		t.Error("startup check must reject a corrupted secret")
+	}
+}
+
+// Use case: a closed database surfaces errors from every scope, forge and environment call.
+func TestScopeStore_ClosedDatabase(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "x.db"), bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	calls := map[string]error{
+		"ScopeSecrets":   func() error { _, err := s.ScopeSecrets("f", "", "", ""); return err }(),
+		"GetScopeVar":    func() error { _, err := s.GetScopeVar(1); return err }(),
+		"GetScopeSecret": func() error { _, err := s.GetScopeSecret(1); return err }(),
+		"CheckSecretKey": s.CheckSecretKey(),
+		"DeleteEnv":      s.DeleteEnvironment(1),
+		"CreateOrg":      s.CreateOrg("f", "o", "O"),
+	}
+	for name, err := range calls {
+		if err == nil {
+			t.Errorf("%s: expected an error on a closed database", name)
+		}
+	}
+}
+
+// Use case: an org's display name can be set later without duplicating the org.
+func TestCreateOrg_UpdatesDisplayName(t *testing.T) {
+	s := openStore(t)
+	if err := s.CreateOrg("f", "acme", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateOrg("f", "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateOrg("f", "acme", "Acme"); err != nil {
+		t.Fatal(err)
+	}
+	orgs, _ := s.ListOrgs("f")
+	if len(orgs) != 1 || orgs[0].DisplayName != "Acme" {
+		t.Fatalf("orgs: %+v", orgs)
 	}
 }

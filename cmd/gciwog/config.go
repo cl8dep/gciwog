@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,8 +21,11 @@ type config struct {
 	ArtifactsDir string `yaml:"artifacts_dir"`
 	PublicURL    string `yaml:"public_url"`
 	// Admins are forge logins that see every pipeline and manage runners.
-	Admins  []string `yaml:"admins"`
-	Logging struct {
+	Admins    []string `yaml:"admins"`
+	SecretKey string   `yaml:"secret_key"` // hex-encoded 32-byte key for encrypting CI secrets
+	// SecretKeyFile holds the same key in a file, so it can live outside this config.
+	SecretKeyFile string `yaml:"secret_key_file"`
+	Logging       struct {
 		Level string `yaml:"level"` // debug, info, warn, error; default: info
 	} `yaml:"logging"`
 	Retention struct {
@@ -107,4 +113,37 @@ func loadConfig(path string, explicit bool) (config, error) {
 		return c, fmt.Errorf("%s: retention.server_log_days must be 0 (keep forever) or more", path)
 	}
 	return c, nil
+}
+
+// loadSecretKey resolves the key that encrypts CI secrets from an inline hex value
+// or a file holding it. Neither means secrets are disabled; both is ambiguous.
+func loadSecretKey(inline, file string) ([]byte, error) {
+	if inline != "" && file != "" {
+		return nil, errors.New("set secret_key or secret_key_file, not both")
+	}
+	raw := inline
+	if file != "" {
+		info, err := os.Stat(file)
+		if err != nil {
+			return nil, fmt.Errorf("secret_key_file: %w", err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			slog.Warn(fmt.Sprintf("secret_key_file %s is readable by other users; chmod 600 it", file))
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("secret_key_file: %w", err)
+		}
+		if raw = strings.TrimSpace(string(data)); raw == "" {
+			return nil, fmt.Errorf("secret_key_file %s is empty", file)
+		}
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("secret key must be a 64-character hex string (32 bytes); generate one with: openssl rand -hex 32")
+	}
+	return key, nil
 }
