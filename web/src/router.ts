@@ -10,6 +10,7 @@ export const router = createRouter({
     { path: '/jobs/:id(\\d+)', component: () => import('./pages/Job.vue'), meta: { nav: 'jobs' } },
     { path: '/admin/runners', component: () => import('./pages/Runners.vue'), meta: { nav: 'runners' } },
     { path: '/admin/runners/new', component: () => import('./pages/NewRunner.vue'), meta: { nav: 'runners', crumb: 'New' } },
+    { path: '/admin/deliveries', component: () => import('./pages/Deliveries.vue'), meta: { nav: 'deliveries' } },
     { path: '/login', component: () => import('./pages/Login.vue'), meta: { bare: true, title: 'Sign in' } },
     { path: '/:rest(.*)*', component: () => import('./pages/NotFound.vue'), meta: { title: 'Not found' } },
   ],

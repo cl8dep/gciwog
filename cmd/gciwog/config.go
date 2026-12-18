@@ -20,7 +20,8 @@ type config struct {
 	// Admins are forge logins that see every pipeline and manage runners.
 	Admins    []string `yaml:"admins"`
 	Retention struct {
-		LogsDays int `yaml:"logs_days"` // 0 keeps logs forever
+		LogsDays     int `yaml:"logs_days"`     // 0 keeps forever
+		DeliveryDays int `yaml:"delivery_days"` // 0 keeps forever
 	} `yaml:"retention"`
 	GitHub    githubConfig    `yaml:"github"`
 	Forgejo   forgejoConfig   `yaml:"forgejo"`
@@ -65,6 +66,7 @@ func defaultConfig() config {
 	c.Database = "data/gciwog.db"
 	c.ArtifactsDir = "data/artifacts"
 	c.Retention.LogsDays = 30
+	c.Retention.DeliveryDays = 30
 	return c
 }
 
@@ -91,6 +93,9 @@ func loadConfig(path string, explicit bool) (config, error) {
 	}
 	if c.Retention.LogsDays < 0 {
 		return c, fmt.Errorf("%s: retention.logs_days must be 0 (keep forever) or more", path)
+	}
+	if c.Retention.DeliveryDays < 0 {
+		return c, fmt.Errorf("%s: retention.delivery_days must be 0 (keep forever) or more", path)
 	}
 	return c, nil
 }

@@ -155,6 +155,10 @@ func main() {
 		log.Printf("logs are kept for %d days", days)
 		go expireLogs(srv, time.Duration(days)*24*time.Hour)
 	}
+	if days := cfg.Retention.DeliveryDays; days > 0 {
+		log.Printf("deliveries are kept for %d days", days)
+		go expireDeliveries(srv, time.Duration(days)*24*time.Hour)
+	}
 	go func() {
 		for range time.Tick(time.Minute) {
 			srv.FailLostJobs()
@@ -213,6 +217,15 @@ func expireLogs(srv *coordinator.Server, keep time.Duration) {
 	for {
 		if err := srv.ExpireLogs(time.Now().Add(-keep)); err != nil {
 			log.Printf("log retention: %v", err)
+		}
+		time.Sleep(time.Hour)
+	}
+}
+
+func expireDeliveries(srv *coordinator.Server, keep time.Duration) {
+	for {
+		if err := srv.ExpireDeliveries(time.Now().Add(-keep)); err != nil {
+			log.Printf("delivery retention: %v", err)
 		}
 		time.Sleep(time.Hour)
 	}

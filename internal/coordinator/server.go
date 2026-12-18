@@ -3,11 +3,14 @@
 package coordinator
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -232,6 +235,11 @@ func (s *Server) save(j *pipeline.Job) {
 	}
 }
 
+// ExpireDeliveries deletes delivery records received before cutoff.
+func (s *Server) ExpireDeliveries(cutoff time.Time) error {
+	return s.store.ExpireDeliveries(cutoff)
+}
+
 // ExpireLogs deletes the logs and artifacts of jobs that finished before cutoff.
 func (s *Server) ExpireLogs(cutoff time.Time) error {
 	s.mu.Lock()
@@ -309,19 +317,63 @@ func (s *Server) webhook(c *gin.Context) {
 		http.NotFound(w, r)
 		return
 	}
+
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 25<<20))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	d := &store.Delivery{
+		ReceivedAt: time.Now(),
+		Forge:      name,
+		Headers:    webhookHeaders(r),
+		Payload:    string(body),
+	}
+
 	ev, err := f.ParseWebhook(r)
 	if err != nil {
 		log.Printf("webhook %s rejected: %v", name, err)
+		d.Status = store.DeliveryRejected
+		d.Error = err.Error()
+		s.store.InsertDelivery(d)
 		http.Error(w, err.Error(), http.StatusUnauthorized)
 		return
 	}
-	w.WriteHeader(http.StatusAccepted)
-	if ev != nil {
-		go s.start(name, f, *ev)
+
+	if ev == nil {
+		d.Status = store.DeliveryIgnored
+		s.store.InsertDelivery(d)
+		w.WriteHeader(http.StatusAccepted)
+		return
 	}
+
+	d.Repo = ev.Repo
+	d.Event = ev.EventType()
+	d.Ref = ev.Ref
+	d.Sha = ev.Sha
+	d.Status = store.DeliveryAccepted
+	s.store.InsertDelivery(d)
+
+	w.WriteHeader(http.StatusAccepted)
+	go s.start(name, f, *ev, d.ID) //nolint:errcheck
 }
 
-func (s *Server) start(name string, f forge.Forge, ev forge.Event) {
+// webhookHeaders returns the relevant request headers as a JSON string.
+func webhookHeaders(r *http.Request) string {
+	keep := []string{
+		"X-Forgejo-Event", "X-Gitea-Event", "X-GitHub-Event",
+		"X-Hub-Signature-256", "X-Forgejo-Signature", "X-Gitea-Signature",
+		"X-Gitlab-Event", "Content-Type", "User-Agent",
+	}
+	m := make(map[string]string, len(keep))
+	for _, k := range keep {
+		if v := r.Header.Get(k); v != "" {
+			m[k] = v
+		}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID int64) {
 	p := &pipeline.Pipeline{ForgeName: name, Forge: f, Event: ev, Created: time.Now(), Source: "push"}
 	switch {
 	case ev.MergeRequest != nil:
@@ -353,7 +405,9 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event) {
 	}
 	if err := s.launch(p); err != nil {
 		log.Printf("%s@%.8s: %v", ev.Repo, ev.Sha, err)
+		return
 	}
+	s.store.UpdateDeliveryPipeline(deliveryID, p.ID)
 }
 
 // upstream is what j waits for: its needs, or every job of the earlier stages.

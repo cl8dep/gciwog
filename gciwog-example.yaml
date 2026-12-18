@@ -17,8 +17,10 @@ artifacts_dir: data/artifacts
 
 retention:
   # Days to keep job logs after a job finishes. Pipelines and jobs are kept regardless.
-  # 0 keeps logs forever.
+  # 0 keeps forever.
   logs_days: 30
+  # Days to keep webhook delivery records. 0 keeps forever.
+  delivery_days: 30
 
 # Forge logins granted full admin access: see every pipeline and manage runners.
 # Requires sign in. At least one admin is recommended.

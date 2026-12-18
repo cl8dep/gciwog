@@ -32,6 +32,17 @@ type Event struct {
 	OpenMergeRequests []int `json:",omitempty"`
 }
 
+// EventType returns "tag", "pull_request" or "push".
+func (e Event) EventType() string {
+	if e.Tag {
+		return "tag"
+	}
+	if e.MergeRequest != nil {
+		return "pull_request"
+	}
+	return "push"
+}
+
 // Author is a forge user. ID is the forge's own, and Avatar an image URL when the forge has one.
 type Author struct {
 	ID     string `json:",omitempty"`
