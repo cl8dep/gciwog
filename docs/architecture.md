@@ -19,7 +19,7 @@ flowchart LR
 
 ## Persistence
 
-Pipelines, jobs, logs and runners are saved through GORM (`internal/store`), in SQLite or PostgreSQL depending on the `database` setting; tables are created and migrated on start. Times are stored as Unix milliseconds, 0 when unset. Log bytes are stored as append-only chunks keyed by offset, matching the runner's `PATCH /trace` calls. On start the server loads everything back, so pending jobs still run and running jobs keep reporting to the same job IDs and tokens. A background task deletes logs older than `retention.logs_days` once an hour.
+Pipelines, jobs, logs and runners are saved through GORM (`internal/store`), in SQLite or PostgreSQL depending on the `database` setting; tables are created and migrated on start. Times are stored as Unix milliseconds, 0 when unset. Log bytes are stored as append-only chunks keyed by offset, matching the runner's `PATCH /trace` calls. On start the server loads everything back, so pending jobs still run and running jobs keep reporting to the same job IDs and tokens. A background task deletes runner job logs older than `retention.runner_log_days` once an hour.
 
 ## Runner protocol
 
