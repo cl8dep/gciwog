@@ -365,3 +365,22 @@ func TestCreateOrg_UpdatesDisplayName(t *testing.T) {
 		t.Fatalf("orgs: %+v", orgs)
 	}
 }
+
+// Use case: an admin sets the forge back to inherit. Only the forge's own policy goes: the
+// organizations and repositories that set theirs keep them.
+func TestForkPolicyRemoveKeepsChildren(t *testing.T) {
+	s := openStore(t)
+	for _, c := range [][4]string{{"gh", "", "", store.ForkAlways}, {"gh", "acme", "", store.ForkApproval}, {"gh", "acme", "app", store.ForkNever}} {
+		if err := s.SetForkPolicy(c[0], c[1], c[2], c[3]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetForkPolicy("gh", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][3]string{{"", "", ""}, {"acme", "", store.ForkApproval}, {"acme", "app", store.ForkNever}} {
+		if p, err := s.ForkPolicyOf("gh", c[0], c[1]); err != nil || p != c[2] {
+			t.Errorf("%s/%s: %q %v, want %q", c[0], c[1], p, err, c[2])
+		}
+	}
+}

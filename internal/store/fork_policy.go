@@ -29,7 +29,7 @@ type ForkPolicy struct {
 // SetForkPolicy sets the policy of a scope; an empty policy removes it, so the scope inherits its parent's.
 func (s *Store) SetForkPolicy(forge, org, repo, policy string) error {
 	if policy == "" {
-		return s.db.Where(ForkPolicy{Forge: forge, Org: org, Repo: repo}).Delete(&ForkPolicy{}).Error
+		return s.db.Where("forge = ? AND org = ? AND repo = ?", forge, org, repo).Delete(&ForkPolicy{}).Error
 	}
 	return s.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "forge"}, {Name: "org"}, {Name: "repo"}},
@@ -40,7 +40,7 @@ func (s *Store) SetForkPolicy(forge, org, repo, policy string) error {
 // ForkPolicyOf returns the policy set on exactly this scope, empty when it inherits.
 func (s *Store) ForkPolicyOf(forge, org, repo string) (string, error) {
 	var p ForkPolicy
-	err := s.db.Where(map[string]any{"forge": forge, "org": org, "repo": repo}).First(&p).Error
+	err := s.db.Where("forge = ? AND org = ? AND repo = ?", forge, org, repo).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
