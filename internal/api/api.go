@@ -36,6 +36,8 @@ type Control interface {
 	ReadRunners(fn func([]*store.Runner))
 	CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error)
 	DeleteRunner(id int64) error
+	RunForm(forge, repo, ref string, tag bool) ([]pipeline.FormVar, error)
+	RunPipeline(forge, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error)
 	PublicURL() string
 	ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string)
 	// SubscribeTrace returns a channel signaled on new log data for jobID, closed when the job ends.
@@ -57,6 +59,7 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURL
 	g.GET("/swagger.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json", []byte(docs.SwaggerInfo.ReadDoc())) })
 	s.userRoutes(g)
 	s.pipelineRoutes(g)
+	s.runRoutes(g)
 	s.jobRoutes(g)
 	s.deliveryRoutes(g)
 	s.serverLogRoutes(g)

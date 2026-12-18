@@ -353,7 +353,7 @@ func (s *Server) webhook(c *gin.Context) {
 	d.Status = store.DeliveryAccepted
 	s.store.InsertDelivery(d)
 	if org, repo, ok := strings.Cut(ev.Repo, "/"); ok {
-		s.store.RegisterRepo(name, org, repo)
+		s.store.RegisterRepo(name, org, repo, ev.Scope)
 	}
 
 	w.WriteHeader(http.StatusAccepted)
