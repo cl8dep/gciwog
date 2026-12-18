@@ -54,6 +54,11 @@ export interface Delivery {
   payload?: string;
 }
 
+export interface ScopeVar { id: number; forge: string; org: string; repo: string; env: string; key: string; value: string }
+export interface ScopeSecret { id: number; forge: string; org: string; repo: string; env: string; key: string }
+export interface Environment { id: number; name: string; description: string }
+export interface ForgeOrg { id: number; forge: string; name: string; display_name?: string }
+export interface ForgeRepo { id: number; forge: string; org: string; name: string }
 export interface ServerLog {
   id: number;
   logged_at: string;
@@ -92,6 +97,7 @@ async function request(method: string, path: string, body?: unknown): Promise<Re
 
 export const get = async <T>(path: string): Promise<T> => (await request('GET', path)).json();
 export const post = (path: string, body?: unknown) => request('POST', path, body);
+export const put = (path: string, body?: unknown) => request('PUT', path, body);
 export const del = (path: string) => request('DELETE', path);
 
 // list reads one page and the total count across pages.
