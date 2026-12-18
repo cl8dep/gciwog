@@ -23,7 +23,7 @@ type config struct {
 		Level string `yaml:"level"` // debug, info, warn, error; default: info
 	} `yaml:"logging"`
 	Retention struct {
-		LogsDays      int `yaml:"logs_days"`       // 0 keeps forever
+		RunnerLogDays int `yaml:"runner_log_days"` // 0 keeps forever
 		DeliveryDays  int `yaml:"delivery_days"`   // 0 keeps forever
 		ServerLogDays int `yaml:"server_log_days"` // 0 keeps forever
 	} `yaml:"retention"`
@@ -70,7 +70,7 @@ func defaultConfig() config {
 	c.Database = "data/gciwog.db"
 	c.ArtifactsDir = "data/artifacts"
 	c.Logging.Level = "info"
-	c.Retention.LogsDays = 30
+	c.Retention.RunnerLogDays = 30
 	c.Retention.DeliveryDays = 30
 	c.Retention.ServerLogDays = 30
 	return c
@@ -97,8 +97,8 @@ func loadConfig(path string, explicit bool) (config, error) {
 	if c.ArtifactsDir == "" {
 		return c, fmt.Errorf("%s: artifacts_dir must not be empty", path)
 	}
-	if c.Retention.LogsDays < 0 {
-		return c, fmt.Errorf("%s: retention.logs_days must be 0 (keep forever) or more", path)
+	if c.Retention.RunnerLogDays < 0 {
+		return c, fmt.Errorf("%s: retention.runner_log_days must be 0 (keep forever) or more", path)
 	}
 	if c.Retention.DeliveryDays < 0 {
 		return c, fmt.Errorf("%s: retention.delivery_days must be 0 (keep forever) or more", path)

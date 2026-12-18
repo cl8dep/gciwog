@@ -20,9 +20,9 @@ logging:
   level: info
 
 retention:
-  # Days to keep job logs after a job finishes. Pipelines and jobs are kept regardless.
+  # Days to keep runner job logs after a job finishes. Pipelines and jobs are kept regardless.
   # 0 keeps forever.
-  logs_days: 30
+  runner_log_days: 30
   # Days to keep webhook delivery records. 0 keeps forever.
   delivery_days: 30
   # Days to keep server log entries. 0 keeps forever.

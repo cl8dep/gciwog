@@ -155,8 +155,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if days := cfg.Retention.LogsDays; days > 0 {
-		slog.Info(fmt.Sprintf("logs are kept for %d days", days))
+	if days := cfg.Retention.RunnerLogDays; days > 0 {
+		slog.Info(fmt.Sprintf("runner logs are kept for %d days", days))
 		go expireLogs(srv, time.Duration(days)*24*time.Hour)
 	}
 	if days := cfg.Retention.DeliveryDays; days > 0 {
