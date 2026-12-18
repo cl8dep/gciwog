@@ -43,6 +43,10 @@ retention:
 admins:
   - your-forge-login
 
+# Read-only: anyone sees pipelines, jobs and logs without signing in, and nothing can be
+# changed through the UI or API. For a public instance of open source repositories. Env: READ_ONLY.
+# read_only: false
+
 # ── GitHub ────────────────────────────────────────────────────────────────────
 # Remove this section if not using GitHub. Env vars: GITHUB_APP_ID, GITHUB_APP_KEY,
 # GITHUB_WEBHOOK_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET.

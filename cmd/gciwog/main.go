@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -159,7 +160,11 @@ func main() {
 	slog.SetDefault(logger.New(st, logger.ParseLevel(cfg.Logging.Level)))
 
 	a := auth.New(logins, st, cfg.Admins, publicURL)
+	envReadOnly, _ := strconv.ParseBool(os.Getenv("READ_ONLY"))
+	a.ReadOnly = cfg.ReadOnly || envReadOnly
 	switch {
+	case a.ReadOnly:
+		slog.Info("read-only mode: everyone reads pipelines and jobs, nothing can be changed through the UI or API")
 	case !a.Enabled():
 		slog.Info("sign in is not set up: running in open mode, all requests are admin")
 	case len(cfg.Admins) == 0:

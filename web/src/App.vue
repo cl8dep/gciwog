@@ -56,7 +56,10 @@ function toggle(section: string) {
           <img class="product-logo" src="/logo.svg" alt="" width="24" height="24" /><span>gciwog</span>
         </RouterLink>
       </div>
-      <div v-if="session && !session.local" class="gl-col-start-3 gl-flex gl-items-center gl-justify-end gl-gap-3">
+      <div v-if="session?.read_only" class="gl-col-start-3 gl-flex gl-items-center gl-justify-end">
+        <span class="gl-badge badge badge-pill badge-neutral" title="Anyone can see pipelines and jobs here, and nobody can change anything"><span class="gl-badge-content">Read-only</span></span>
+      </div>
+      <div v-else-if="session && !session.local" class="gl-col-start-3 gl-flex gl-items-center gl-justify-end gl-gap-3">
         <span class="gl-inline-flex gl-items-center gl-gap-2" :title="session.login"><Avatar :author="{ name: session.name }" :size="24" /><span class="gl-text-sm">{{ session.name }}</span></span>
         <form method="post" action="/auth/logout"><button type="submit" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Sign out</span></button></form>
       </div>
