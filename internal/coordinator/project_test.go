@@ -391,3 +391,72 @@ func TestNeedsRemoteCap(t *testing.T) {
 		t.Error("51 entries accepted")
 	}
 }
+
+// A job started by hand runs with the access of whoever started it, not of the pipeline's author.
+func TestNeedsProjectPlayAndRetryUseTheActor(t *testing.T) {
+	login := fakeLogin{
+		"ana": {Login: "ana", Repos: map[string]forge.Access{"acme/app": forge.Write, "acme/other": forge.Read}},
+		"zoe": {Login: "zoe", Repos: map[string]forge.Access{"acme/app": forge.Write}},
+	}
+	ci := "use: {script: [x], when: manual, needs: [{project: acme/other, job: build, ref: main, artifacts: true}]}\n"
+	f := &fakeForge{config: ci, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, login, nil)
+	signIn(t, ts.URL, "ana")
+	signIn(t, ts.URL, "zoe")
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	p.push("acme/other", "main", &forge.Author{Login: "ana"})
+	p.run("success", "success")
+	ana, zoe := &forge.Author{Login: "ana"}, &forge.Author{Login: "zoe"}
+
+	jobID := func() (id int64) {
+		srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+			j := ps[len(ps)-1].Jobs
+			id = j[len(j)-1].ID
+		})
+		return
+	}
+	waitFailed := func(job string) {
+		t.Helper()
+		for range 300 {
+			if p.state(job) == "failed" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("job %s: %s", job, p.state(job))
+	}
+	// The pipeline author (ana) can read acme/other; zoe, who plays the job, cannot.
+	p.push("acme/app", "main", ana)
+	if err := srv.Play(jobID(), zoe); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.r.take(); j != nil {
+		t.Fatalf("play by a user without access started: %+v", j)
+	}
+	waitFailed("use")
+	if tr := p.lastTrace("use"); !strings.Contains(tr, "cannot read that project") {
+		t.Errorf("trace %q", tr)
+	}
+	// Retried by someone with access, the job runs; by someone without, it does not; nobody signed in keeps the author.
+	if err := srv.Retry(jobID(), ana); err != nil {
+		t.Fatal(err)
+	}
+	j := p.r.take()
+	if j == nil {
+		t.Fatal("retry by a user with access did not start")
+	}
+	p.r.finish(j, "failed")
+	if err := srv.Retry(jobID(), zoe); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.r.take(); j != nil {
+		t.Fatalf("retry by a user without access started: %+v", j)
+	}
+	waitFailed("use")
+	if err := srv.Retry(jobID(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.r.take(); j == nil {
+		t.Error("retry without an actor should keep the author's access")
+	}
+}

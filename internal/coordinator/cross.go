@@ -123,6 +123,9 @@ func (s *Server) projectAccess(j *pipeline.Job) map[string]error {
 	s.mu.Lock()
 	p := j.Pipeline
 	own, forgeName, author, trusted := p.Event.Repo, p.ForgeName, p.Event.Author, p.Trusted()
+	if j.Actor != nil {
+		author = j.Actor
+	}
 	var repos []string
 	for _, n := range j.Needs {
 		if n.Project != "" && !slices.Contains(repos, n.Project) {

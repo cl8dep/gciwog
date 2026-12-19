@@ -388,7 +388,7 @@ func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
 }
 
 // Retry runs a finished job again. Jobs skipped because of it get another chance.
-func (s *Server) Retry(id int64) error {
+func (s *Server) Retry(id int64, actor *forge.Author) error {
 	s.mu.Lock()
 	j := s.jobs[id]
 	if j == nil || j.Retried || pipeline.Active(j.State) || j.State == pipeline.Manual || j.Pipeline.Error != "" {
@@ -400,6 +400,7 @@ func (s *Server) Retry(id int64) error {
 		s.mu.Unlock()
 		return err
 	}
+	n.Actor = actor
 	changed := []change{{n, pipeline.Pending}}
 	for _, o := range j.Pipeline.Current() {
 		if o.State == pipeline.Skipped {

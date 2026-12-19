@@ -56,8 +56,9 @@ type Job struct {
 	Group        string // the definition a parallel job comes from; only used while parsing
 	Needs        []Need // nil: waits for every earlier stage; empty: starts at once
 	Spec         Spec
-	Artifacts    []Artifact // what the runner uploaded
-	Fetch        []*Job     // jobs of other pipelines it was cleared to download from when it started; not persisted
+	Artifacts    []Artifact    // what the runner uploaded
+	Actor        *forge.Author // who started it by hand (play or retry), whose access counts instead of the pipeline author's; not persisted
+	Fetch        []*Job        // jobs of other pipelines it was cleared to download from when it started; not persisted
 }
 
 // Warning is a failure that was allowed: GitLab shows it as a warning and the pipeline passes.

@@ -29,8 +29,8 @@ import (
 
 // Control is what the API asks the coordinator to do.
 type Control interface {
-	Play(id int64) error
-	Retry(id int64) error
+	Play(id int64, actor *forge.Author) error
+	Retry(id int64, actor *forge.Author) error
 	Cancel(id int64) error
 	CancelPipeline(id int64) error
 	Approve(id int64) error

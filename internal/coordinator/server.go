@@ -680,10 +680,11 @@ func (s *Server) unschedule(j *pipeline.Job) []change {
 }
 
 // Play starts a manual job, or a scheduled one ahead of its time.
-func (s *Server) Play(id int64) error {
+func (s *Server) Play(id int64, actor *forge.Author) error {
 	s.mu.Lock()
 	j := s.jobs[id]
 	if j != nil && j.State == pipeline.Scheduled {
+		j.Actor = actor
 		changed := s.unschedule(j)
 		s.mu.Unlock()
 		s.reportAll(changed)
@@ -693,6 +694,7 @@ func (s *Server) Play(id int64) error {
 		s.mu.Unlock()
 		return fmt.Errorf("job %d is not waiting to be started", id)
 	}
+	j.Actor = actor
 	j.State, j.When = pipeline.Pending, "on_success" // its upstream already passed
 	s.save(j)
 	pid, pstatus := j.Pipeline.ID, j.Pipeline.Status()

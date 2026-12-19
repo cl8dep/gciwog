@@ -531,7 +531,7 @@ deploy:
 	if st := status(); st != pipeline.Manual {
 		t.Fatalf("pipeline should wait on the manual job: %s", st)
 	}
-	if err := srv.Play(5); err != nil {
+	if err := srv.Play(5, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.run("success", "deployed\n"); got != "deploy" {
@@ -648,7 +648,7 @@ other:
 	}
 
 	// A retry by hand adds another attempt.
-	if err := srv.Retry(again.ID); err != nil {
+	if err := srv.Retry(again.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if j := r.take(); j == nil || j.JobInfo.Name != "flaky" {
@@ -656,7 +656,7 @@ other:
 	} else {
 		r.finish(j, "success")
 	}
-	if err := srv.Retry(flaky.ID); err == nil {
+	if err := srv.Retry(flaky.ID, nil); err == nil {
 		t.Fatal("a retried attempt cannot be retried again")
 	}
 
