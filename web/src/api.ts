@@ -38,12 +38,19 @@ export interface JUnitCase {
 }
 export interface JUnitSuite {
   name: string; total: number; passed: number; failed: number; skipped: number; errors: number
-  duration: number; cases: JUnitCase[]
+  duration: number; cases: JUnitCase[] | null
+}
+
+export interface PerformanceSubject {
+  subject: string; metrics: { name: string; value: number | string; desiredSize?: 'larger' | 'smaller' }[]
 }
 
 export interface Vulnerability {
-  severity: string; package: string; version: string; cve?: string; url?: string; name?: string; file?: string
+  severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; file?: string; description?: string; solution?: string
+  identifiers?: { type: string; name?: string; value: string; url?: string }[]; links?: { name?: string; url: string }[]
 }
+
+export interface VulnerabilityReport { total: number; counts: Record<string, number>; vulnerabilities: Vulnerability[] }
 
 export interface Delivery {
   id: number;

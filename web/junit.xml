@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="ansi" time="0.000713" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/log.test.ts"/>
+	<testcase name="parseSteps" time="0.000275" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/log.test.ts"/>
+	<testcase name="base64Bytes" time="0.000137" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/log.test.ts"/>
+	<testcase name="renders paragraphs, lists, code and links" time="0.000832" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/markdown.test.ts"/>
+	<testcase name="keeps html and unsafe links inert" time="0.000106" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/markdown.test.ts"/>
+	<testcase name="italics need word boundaries" time="0.000070" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/markdown.test.ts"/>
+	<testcase name="bare urls drop trailing punctuation and unbalanced parens" time="0.000096" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/markdown.test.ts"/>
+	<testcase name="link targets may contain balanced parentheses" time="0.000075" classname="test" file="/Users/cl8dep/Developer/gciwog/.claude/worktrees/agent-a244a0808bc84cbb1/web/src/markdown.test.ts"/>
+	<!-- tests 8 -->
+	<!-- suites 0 -->
+	<!-- pass 8 -->
+	<!-- fail 0 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 0 -->
+	<!-- todo 0 -->
+	<!-- duration_ms 68.540833 -->
+</testsuites>
