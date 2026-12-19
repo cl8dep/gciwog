@@ -70,7 +70,7 @@ const drillSummary = computed(() => {
   }
   return s;
 });
-const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases) ?? []);
+const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases ?? []) ?? []);
 
 // Details modal for a single test case
 const selectedCase = ref<JUnitCase | null>(null);
