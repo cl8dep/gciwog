@@ -47,6 +47,12 @@ func (s *Server) parseContext(p *pipeline.Pipeline, f forge.Forge) *pipeline.Con
 
 // launch saves a parsed pipeline, sends its first statuses and lets its jobs start.
 func (s *Server) launch(p *pipeline.Pipeline) error {
+	if err := s.checkCross(p); err != nil {
+		if p.ParentJob != 0 {
+			return err // fails the trigger job
+		}
+		p.Error, p.Jobs = err.Error(), nil
+	}
 	if err := s.Add(p); err != nil {
 		return err
 	}
@@ -145,7 +151,17 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		}
 	}
 	if t.ForwardYAML {
+		// Values like $CI_PIPELINE_ID mean the parent's, so they are expanded here, as in GitLab.
+		env := s.Predefined(parent)
+		id := strconv.FormatInt(parent.ID, 10)
+		env["CI_PIPELINE_ID"], env["CI_PIPELINE_IID"] = id, id
 		for k, v := range j.Variables {
+			env[k] = v
+		}
+		for k, v := range j.Variables {
+			if !slices.Contains(j.Spec.Raw, k) {
+				v = pipeline.Expand(v, env)
+			}
 			vars[k] = v
 		}
 	}

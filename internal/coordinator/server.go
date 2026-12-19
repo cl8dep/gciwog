@@ -442,7 +442,7 @@ func upstream(j *pipeline.Job) []*pipeline.Job {
 	var out []*pipeline.Job
 	if j.Needs != nil {
 		for _, n := range j.Needs {
-			if o := j.Pipeline.Job(n.Job); o != nil {
+			if o := j.Pipeline.Job(n.Job); o != nil && n.Pipeline == 0 {
 				out = append(out, o)
 			}
 		}
