@@ -86,10 +86,11 @@ func (s *Server) sign(claims map[string]any) (string, error) {
 	return unsigned + "." + b64(sig), nil
 }
 
-// idTokens are the job's id_tokens as masked variables. A pipeline from a fork gets none, approved or
+// idTokens are the job's id_tokens as masked variables, with aud expanded with vars, the job's
+// variables. Call it with the lock held. A pipeline from a fork gets none, approved or
 // not: its branch names are the fork author's, so a fork branch called main would pass for this
 // repository's main in a cloud's trust policy.
-func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner) ([]map[string]any, error) {
+func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner, vars []map[string]any) ([]map[string]any, error) {
 	if len(j.Spec.IDTokens) == 0 || j.Pipeline.Event.Fork != "" {
 		return nil, nil
 	}
@@ -133,8 +134,18 @@ func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner) ([]map[string]any, 
 	if j.Spec.Environment != "" {
 		base["environment"], base["environment_protected"] = j.Spec.Environment, "false"
 	}
-	var vars []map[string]any
-	for name, aud := range j.Spec.IDTokens {
+	values := map[string]string{}
+	for _, v := range vars {
+		values[v["key"].(string)] = v["value"].(string)
+	}
+	var out []map[string]any
+	for name, raw := range j.Spec.IDTokens {
+		aud := make([]string, len(raw))
+		for i, a := range raw {
+			if aud[i] = pipeline.Expand(a, values); aud[i] == "" {
+				return nil, fmt.Errorf("id_tokens: %s: aud %q is empty once expanded", name, a)
+			}
+		}
 		claims := make(map[string]any, len(base)+2)
 		for k, v := range base {
 			claims[k] = v
@@ -150,7 +161,7 @@ func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner) ([]map[string]any, 
 		if err != nil {
 			return nil, err
 		}
-		vars = append(vars, map[string]any{"key": name, "value": tok, "public": false, "masked": true})
+		out = append(out, map[string]any{"key": name, "value": tok, "public": false, "masked": true})
 	}
-	return vars, nil
+	return out, nil
 }

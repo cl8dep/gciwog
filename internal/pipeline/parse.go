@@ -549,7 +549,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 			return nil, fmt.Errorf("timeout: %w", err)
 		}
 	}
-	if j.Spec.IDTokens, err = idTokensSpec(mapGet(n, "id_tokens"), all); err != nil {
+	if j.Spec.IDTokens, err = idTokensSpec(mapGet(n, "id_tokens")); err != nil {
 		return nil, fmt.Errorf("id_tokens: %w", err)
 	}
 	if c.Retry != nil {
@@ -1205,7 +1205,7 @@ func checkNeeds(jobs []*Job) error {
 
 // idTokensSpec reads id_tokens: {NAME: {aud: string or list}}, the audiences of the OIDC token each
 // variable gets.
-func idTokensSpec(n *yaml.Node, vars map[string]string) (map[string][]string, error) {
+func idTokensSpec(n *yaml.Node) (map[string][]string, error) {
 	if n == nil {
 		return nil, nil
 	}
@@ -1233,9 +1233,6 @@ func idTokensSpec(n *yaml.Node, vars map[string]string) (map[string][]string, er
 			if err := a.Decode(&aud); err != nil {
 				return nil, fmt.Errorf("%s: aud must be a string or a list of strings", name)
 			}
-		}
-		for k, v := range aud {
-			aud[k] = expand(v, vars)
 		}
 		if len(aud) == 0 || slices.Contains(aud, "") {
 			return nil, fmt.Errorf("%s: aud is required", name)

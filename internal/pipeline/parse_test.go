@@ -212,8 +212,8 @@ b: {script: [x], id_tokens: {AWS: {aud: [sts.amazonaws.com, vault]}}}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := jobs[0].Spec.IDTokens; len(got) != 1 || !slices.Equal(got["GCP"], []string{"https://iam.googleapis.com/ci"}) {
-		t.Errorf("default id_tokens, with variables expanded: %v", got)
+	if got := jobs[0].Spec.IDTokens; len(got) != 1 || !slices.Equal(got["GCP"], []string{"https://iam.googleapis.com/$POOL"}) {
+		t.Errorf("default id_tokens, expanded only when the job starts: %v", got)
 	}
 	if got := jobs[1].Spec.IDTokens; len(got) != 1 || !slices.Equal(got["AWS"], []string{"sts.amazonaws.com", "vault"}) {
 		t.Errorf("a job's id_tokens replace default's: %v", got)

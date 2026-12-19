@@ -15,11 +15,12 @@ import (
 
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
 )
 
 const idTokensConfig = `default:
   id_tokens:
-    GCP_TOKEN: {aud: "https://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/ci/providers/gciwog"}
+    GCP_TOKEN: {aud: "https://iam.googleapis.com/projects/$GCP_PROJECT_NUMBER/locations/global/workloadIdentityPools/ci/providers/gciwog"}
 deploy:
   environment: production
   id_tokens:
@@ -83,7 +84,11 @@ func decodePart(t *testing.T, part string, out any) {
 func TestIDTokens(t *testing.T) {
 	f := &fakeForge{config: idTokensConfig, event: &forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc123",
 		Author: &forge.Author{ID: "42", Name: "ana"}}}
-	srv, ts, _, _ := newKeyedServer(t, f)
+	srv, ts, st, _ := newKeyedServer(t, f)
+	// An admin's variable, which the pipeline file cannot see when it is parsed.
+	if err := st.CreateScopeVar(&store.ScopeVar{Forge: "fake", Key: "GCP_PROJECT_NUMBER", Value: "123"}); err != nil {
+		t.Fatal(err)
+	}
 	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
 	r.do("POST", "/hooks/fake", "", nil, nil)
 	waitReady(t, srv, 1)
@@ -123,7 +128,7 @@ func TestIDTokens(t *testing.T) {
 	if exp, _ := c["exp"].(float64); exp < now+3600 || exp > now+3600+600 {
 		t.Errorf("exp %v: should last the job's timeout", c["exp"])
 	}
-	if g := verify(t, ts.URL, plan["GCP_TOKEN"].values[0]); !strings.HasPrefix(g["aud"].(string), "https://iam.googleapis.com/") || g["jti"] == c["jti"] {
+	if g := verify(t, ts.URL, plan["GCP_TOKEN"].values[0]); !strings.HasPrefix(g["aud"].(string), "https://iam.googleapis.com/projects/123/") || g["jti"] == c["jti"] {
 		t.Errorf("the default token: aud %v, jti %v", g["aud"], g["jti"])
 	}
 }
@@ -197,5 +202,25 @@ func TestIDTokensUserLoginNeedsAnAccount(t *testing.T) {
 	}
 	if _, ok := c["user_id"]; ok {
 		t.Errorf("user_id without an account: %v", c["user_id"])
+	}
+}
+
+// Use case: aud names a variable nobody set. The job fails and says so, instead of getting a token
+// no cloud accepts.
+func TestIDTokensEmptyAudience(t *testing.T) {
+	f := &fakeForge{config: "deploy: {id_tokens: {T: {aud: $UNSET}}, script: [x]}\n"}
+	srv, ts, _, _ := newKeyedServer(t, f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	if j := r.take(); j != nil {
+		t.Fatal("the job ran with an empty aud")
+	}
+	var state, trace string
+	srv.Read(func(_ []*pipeline.Pipeline, jobs map[int64]*pipeline.Job) {
+		state, trace = jobs[1].State, string(jobs[1].Trace)
+	})
+	if state != pipeline.Failed || !strings.Contains(trace, "aud") {
+		t.Errorf("job: %s %q", state, trace)
 	}
 }
