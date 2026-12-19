@@ -22,7 +22,7 @@ func TestRunnerCmd(t *testing.T) {
 		return out.String(), err
 	}
 
-	for _, args := range [][]string{{}, {"create"}, {"create", "--name", "x"}, {"delete"}, {"delete", "nope"}, {"delete", "99"}, {"rename"}} {
+	for _, args := range [][]string{{}, {"create"}, {"create", "--name", "x"}, {"delete"}, {"delete", "nope"}, {"delete", "99"}, {"rename"}, {"list", "--config", "x"}, {"create", "--name", "x", "--run-untagged", "extra"}} {
 		if _, err := run(args...); err == nil {
 			t.Errorf("runner %v: want an error", args)
 		}

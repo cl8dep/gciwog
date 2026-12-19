@@ -68,6 +68,12 @@ func main() {
 	}
 
 	if flag.Arg(0) == "runner" {
+		// Opening a missing SQLite file would create an empty database the server never reads.
+		if !strings.HasPrefix(cfg.Database, "postgres") {
+			if _, err := os.Stat(cfg.Database); err != nil {
+				log.Fatalf("no database at %s: run from the server's directory or pass its --config", cfg.Database)
+			}
+		}
 		st, err := store.Open(cfg.Database, nil) // runners need no secret_key
 		if err != nil {
 			log.Fatal(err)

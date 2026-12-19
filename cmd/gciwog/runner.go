@@ -34,6 +34,9 @@ func runnerCmd(st *store.Store, publicURL string, args []string, out io.Writer) 
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if fs.NArg() > 0 {
+			return fmt.Errorf("unexpected arguments: %v\n%s", fs.Args(), runnerUsage)
+		}
 		var tags []string
 		for _, t := range strings.Split(*tagList, ",") {
 			if t = strings.TrimSpace(t); t != "" && !slices.Contains(tags, t) {
@@ -53,6 +56,9 @@ func runnerCmd(st *store.Store, publicURL string, args []string, out io.Writer) 
 		fmt.Fprintf(out, "Runner %d created. Register it on the runner machine; the token is not shown again:\n\n", r.ID)
 		fmt.Fprintf(out, "gitlab-runner register --non-interactive --url %s --token %s --executor docker --docker-image alpine:latest --name %s\n", publicURL, token, r.Name)
 	case "list":
+		if len(args) != 1 {
+			return errors.New(runnerUsage)
+		}
 		rs, err := st.Runners()
 		if err != nil {
 			return err
@@ -77,7 +83,9 @@ func runnerCmd(st *store.Store, publicURL string, args []string, out io.Writer) 
 		if err != nil {
 			return fmt.Errorf("runner ID: %w", err)
 		}
-		if err := st.DeleteRunner(id); err != nil {
+		if err := st.DeleteRunner(id); errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("no runner %d", id)
+		} else if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Runner %d deleted; a running server stops accepting it within a minute.\n", id)
