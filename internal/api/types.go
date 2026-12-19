@@ -112,11 +112,18 @@ type JobDetail struct {
 	CanWrite    bool       `json:"can_write"`
 }
 
+// PipelineArtifact is an artifact of one of the pipeline's current jobs.
+type PipelineArtifact struct {
+	JobID int64 `json:"job_id"`
+	Artifact
+}
+
 type PipelineDetail struct {
 	Pipeline
-	Jobs     []Job        `json:"jobs"` // Every job, retried attempts included
-	Upstream *PipelineRef `json:"upstream,omitempty"`
-	CanWrite bool         `json:"can_write"`
+	Jobs      []Job              `json:"jobs"`      // Every job, retried attempts included
+	Artifacts []PipelineArtifact `json:"artifacts"` // Of the current jobs, archive first, expired ones left out
+	Upstream  *PipelineRef       `json:"upstream,omitempty"`
+	CanWrite  bool               `json:"can_write"`
 }
 
 type Runner struct {

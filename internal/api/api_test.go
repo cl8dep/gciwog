@@ -494,3 +494,28 @@ func TestRepoURL(t *testing.T) {
 		t.Errorf("repo URLs: %v", urls)
 	}
 }
+
+func TestPipelineListsArtifactsOfCurrentJobs(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("o/r", "main", false, twoStages)
+	soon, gone := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+	build, test := p.Jobs[0], p.Jobs[1]
+	build.Artifacts = []pipeline.Artifact{{Type: "cobertura", Filename: "c.xml", Size: 5, ExpireAt: soon}, {Type: "archive", Filename: "artifacts.zip", Size: 9}}
+	test.Artifacts = []pipeline.Artifact{{Type: "archive", Filename: "old.zip", ExpireAt: gone}}
+	for _, j := range []*pipeline.Job{build, test} {
+		if err := e.st.UpdateJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got api.PipelineDetail
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/pipelines/%d", p.ID), "", &got)
+	if len(got.Artifacts) != 2 {
+		t.Fatalf("want 2 artifacts, expired left out: %+v", got.Artifacts)
+	}
+	if a := got.Artifacts[0]; a.JobID != build.ID || a.Type != "archive" || a.Size != 9 || a.ExpireAt != nil {
+		t.Errorf("archive must come first: %+v", a)
+	}
+	if a := got.Artifacts[1]; a.Type != "cobertura" || a.ExpireAt == nil {
+		t.Errorf("report second: %+v", a)
+	}
+}

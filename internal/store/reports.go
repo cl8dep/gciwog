@@ -26,12 +26,12 @@ func (s *Store) InsertReport(jobID int64, artifactType string, data any) error {
 	return s.db.Save(&row).Error
 }
 
-// PipelineReports returns all job reports of a given type for a pipeline, keyed by job ID.
+// PipelineReports returns the reports of a given type of the pipeline's current jobs, keyed by job ID; retried attempts are left out.
 func (s *Store) PipelineReports(pipelineID int64, artifactType string) (map[int64]json.RawMessage, error) {
 	var rows []reportRow
 	err := s.db.Raw(
-		"SELECT ar.* FROM artifact_reports ar JOIN jobs j ON j.id = ar.job_id WHERE j.pipeline_id = ? AND ar.artifact_type = ?",
-		pipelineID, artifactType,
+		"SELECT ar.* FROM artifact_reports ar JOIN jobs j ON j.id = ar.job_id WHERE j.pipeline_id = ? AND ar.artifact_type = ? AND j.retried = ?",
+		pipelineID, artifactType, false,
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, err

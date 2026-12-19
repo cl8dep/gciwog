@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -86,10 +88,23 @@ func (s *server) getPipeline(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	out := PipelineDetail{Pipeline: s.toPipeline(p), Jobs: []Job{}, CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write)}
+	out := PipelineDetail{Pipeline: s.toPipeline(p), Jobs: []Job{}, Artifacts: []PipelineArtifact{}, CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write)}
 	for i, st := range p.Stages() {
 		for _, j := range st.Jobs {
 			out.Stages[i].Jobs = append(out.Stages[i].Jobs, toJob(j, down))
+		}
+	}
+	now := time.Now()
+	for _, j := range p.Current() {
+		arts := slices.Clone(j.Artifacts)
+		slices.SortStableFunc(arts, func(a, b pipeline.Artifact) int {
+			return cmp.Compare(archiveFirst(a), archiveFirst(b))
+		})
+		for _, a := range arts {
+			if !a.ExpireAt.IsZero() && !a.ExpireAt.After(now) {
+				continue
+			}
+			out.Artifacts = append(out.Artifacts, PipelineArtifact{JobID: j.ID, Artifact: Artifact{Type: a.Type, Filename: a.Filename, Size: a.Size, ExpireAt: timePtr(a.ExpireAt)}})
 		}
 	}
 	for _, j := range slices.Backward(p.Jobs) {
@@ -189,4 +204,12 @@ func (s *server) downstream(c *gin.Context, jobIDs []int64) (map[int64]*pipeline
 		}
 	}
 	return m, err
+}
+
+// archiveFirst is 0 for the archive, so it sorts before the reports.
+func archiveFirst(a pipeline.Artifact) int {
+	if a.Type == "archive" {
+		return 0
+	}
+	return 1
 }
