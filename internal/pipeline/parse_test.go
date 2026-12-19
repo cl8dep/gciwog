@@ -295,3 +295,27 @@ func TestDefaultRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestNeedsPipelineParse(t *testing.T) {
+	ctx := &Context{Vars: map[string]string{"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main"}, Variables: map[string]string{"PARENT_PIPELINE_ID": "42"}}
+	jobs, err := Parse([]byte("a: {script: [x], needs: [{pipeline: $PARENT_PIPELINE_ID, job: build, artifacts: false, optional: true}]}\n"), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := jobs[0].Needs[0]
+	if n.Pipeline != 42 || n.Job != "build" || n.Artifacts || !n.Optional {
+		t.Fatalf("need: %+v", n)
+	}
+	for name, yml := range map[string]string{
+		"without job":      "a: {script: [x], needs: [{pipeline: 42}]}",
+		"not an id":        "a: {script: [x], needs: [{pipeline: $NOPE, job: b}]}",
+		"current pipeline": "a: {script: [x], needs: [{pipeline: $CI_PIPELINE_ID, job: b}]}",
+		"with parallel":    "a: {script: [x], needs: [{pipeline: 42, job: b, parallel: {matrix: [{X: [1]}]}}]}",
+		"in trigger job":   "a: {trigger: {include: [{local: c.yml}]}, needs: [{pipeline: 42, job: b}]}",
+	} {
+		ctx := &Context{Vars: map[string]string{"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "CI_PIPELINE_ID": "42"}}
+		if _, err := Parse([]byte(yml), ctx); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

@@ -67,7 +67,8 @@ func (j *Job) Warning() bool {
 type Need struct {
 	Job       string     `json:"job"`
 	Artifacts bool       `json:"artifacts"`
-	Optional  bool       `json:"-"`
+	Optional  bool       `json:"optional,omitempty"`
+	Pipeline  int64      `json:"pipeline,omitempty"` // needs:pipeline:job, a pipeline of the same parent-child hierarchy; 0 for the job's own pipeline
 	instances [][]string // needs:parallel:matrix values, expanded to job names while parsing
 }
 

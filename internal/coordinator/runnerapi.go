@@ -97,7 +97,7 @@ func dependencies(j *pipeline.Job) []*pipeline.Job {
 		}
 	case j.Needs != nil:
 		for _, n := range j.Needs {
-			if o := p.Job(n.Job); o != nil && n.Artifacts {
+			if o := p.Job(n.Job); o != nil && n.Artifacts && n.Pipeline == 0 {
 				out = append(out, o)
 			}
 		}
@@ -169,7 +169,8 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 		image = map[string]any{"name": j.Image} // saved before Spec existed
 	}
 	deps := []map[string]any{}
-	for _, d := range dependencies(j) {
+	cross, _ := s.crossDeps(j) // the request handler checked it
+	for _, d := range append(dependencies(j), cross...) {
 		if a := d.Archive(); a != nil {
 			// The runner downloads with this token; it is the current job's, as in GitLab.
 			deps = append(deps, map[string]any{"id": d.ID, "name": d.Name, "token": j.Token,
@@ -394,8 +395,15 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			}
 		}
 		s.mu.Lock()
-		body := s.payload(j, rn, cloneURL)
-		tokens, err := s.idTokens(j, rn, body["variables"].([]map[string]any))
+		_, err := s.crossDeps(j)
+		reason := "missing_dependency_failure"
+		var body map[string]any
+		var tokens []map[string]any
+		if err == nil {
+			reason = "api_failure"
+			body = s.payload(j, rn, cloneURL)
+			tokens, err = s.idTokens(j, rn, body["variables"].([]map[string]any))
+		}
 		if err != nil {
 			msg := []byte("ERROR: " + err.Error() + "\n")
 			if s.store.AppendTrace(j.ID, len(j.Trace), msg) == nil {
@@ -404,7 +412,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			var changed []change
 			switch j.State {
 			case pipeline.Running:
-				changed = s.finish(j, pipeline.Failed, "api_failure", 0)
+				changed = s.finish(j, pipeline.Failed, reason, 0)
 			case pipeline.Canceling: // canceled while the clone URL was being made
 				changed = s.finish(j, pipeline.Canceled, "", 0)
 			}

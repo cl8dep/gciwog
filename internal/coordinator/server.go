@@ -51,6 +51,7 @@ type Server struct {
 	pipelines      []*pipeline.Pipeline
 	pipelinesMap   map[int64]*pipeline.Pipeline
 	jobs           map[int64]*pipeline.Job
+	tokens         map[string]*pipeline.Job // running or not, by job token
 	lastPipelineID int64
 	lastJobID      int64
 	runnersMu      sync.Mutex
@@ -177,7 +178,7 @@ func (b *logBroadcaster) close(jobID int64) {
 func New(o Options) (*Server, error) {
 	s := &Server{
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
-		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, tokens: map[string]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
 	case errors.Is(err, store.ErrNoSecretKey):
@@ -201,7 +202,7 @@ func New(o Options) (*Server, error) {
 			return nil, err
 		}
 		for _, j := range p.Jobs {
-			s.jobs[j.ID] = j
+			s.index(j)
 			s.lastJobID = max(s.lastJobID, j.ID)
 			j.Seen = time.Now() // give a running job's runner time to report again before it counts as lost
 		}
@@ -326,7 +327,7 @@ func (s *Server) addJobs(p *pipeline.Pipeline, save func(*pipeline.Pipeline) err
 	}
 	s.lastJobID = nextID
 	for _, j := range p.Jobs {
-		s.jobs[j.ID] = j
+		s.index(j)
 	}
 	return nil
 }
@@ -437,12 +438,20 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID in
 	s.store.UpdateDeliveryPipeline(deliveryID, p.ID)
 }
 
+// index makes j findable by ID and by token. Call it with the lock held.
+func (s *Server) index(j *pipeline.Job) {
+	s.jobs[j.ID] = j
+	if j.Token != "" {
+		s.tokens[j.Token] = j
+	}
+}
+
 // upstream is what j waits for: its needs, or every job of the earlier stages.
 func upstream(j *pipeline.Job) []*pipeline.Job {
 	var out []*pipeline.Job
 	if j.Needs != nil {
 		for _, n := range j.Needs {
-			if o := j.Pipeline.Job(n.Job); o != nil {
+			if o := j.Pipeline.Job(n.Job); o != nil && n.Pipeline == 0 {
 				out = append(out, o)
 			}
 		}
