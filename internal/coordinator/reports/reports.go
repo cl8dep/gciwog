@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"slices"
+	"sort"
 	"strings"
 )
 
@@ -187,6 +189,10 @@ type containerScanningParser struct{}
 
 func (containerScanningParser) Name() string { return "container_scanning" }
 
+const maxVulnerabilities = 500
+
+var severityOrder = []string{"critical", "high", "medium", "low", "info", "unknown"}
+
 type Vulnerability struct {
 	Severity    string `json:"severity"`
 	Name        string `json:"name"`
@@ -242,8 +248,28 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 		}
 		out = append(out, x)
 	}
+	// Keep only the worst findings: scans can have tens of thousands, the raw artifact keeps them all.
+	counts := map[string]int{}
+	for _, v := range out {
+		counts[strings.ToLower(v.Severity)]++
+	}
+	rank := func(sev string) int {
+		if i := slices.Index(severityOrder, strings.ToLower(sev)); i >= 0 {
+			return i
+		}
+		return len(severityOrder)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i].Severity) < rank(out[j].Severity) })
+	total := len(out)
+	if len(out) > maxVulnerabilities {
+		out = out[:maxVulnerabilities]
+	}
 	// Round-trip through JSON so the API returns it as-is, like the other parsers.
-	b, err := json.Marshal(out)
+	b, err := json.Marshal(struct {
+		Total           int             `json:"total"`
+		Counts          map[string]int  `json:"counts"`
+		Vulnerabilities []Vulnerability `json:"vulnerabilities"`
+	}{total, counts, out})
 	if err != nil {
 		return nil, err
 	}

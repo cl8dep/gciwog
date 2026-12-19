@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability } from '../api.ts';
+import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -26,7 +26,7 @@ const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
 const terraformReport = ref<Record<string, unknown> | null>(null);
 
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
-const vulnShown = ref(200);
+const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string })[] | null>(null);
 
 // Aggregate per-job stats for the Jobs table
@@ -117,10 +117,15 @@ watch(() => p.value?.id, async (pid) => {
     // no terraform report for this pipeline
   }
   try {
-    const data = await get<Record<string, Vulnerability[]>>(`/pipelines/${pid}/report/container_scanning`);
+    const data = await get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/container_scanning`);
+    const reports = Object.values(data);
+    for (const r of reports) {
+      vulnTotals.value.total += r.total;
+      for (const [k, n] of Object.entries(r.counts)) vulnTotals.value.counts[k] = (vulnTotals.value.counts[k] ?? 0) + n;
+    }
     const jobName = (jid: string) => p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
     vulnerabilities.value = Object.entries(data)
-      .flatMap(([jid, vs]) => vs.map((v) => ({ ...v, job: jobName(jid) })))
+      .flatMap(([jid, r]) => r.vulnerabilities.map((v) => ({ ...v, job: jobName(jid) })))
       .sort((a, b) => severityRank.indexOf(a.severity.toLowerCase()) - severityRank.indexOf(b.severity.toLowerCase()));
   } catch {
     // no container scanning report for this pipeline
@@ -305,6 +310,10 @@ async function act(path: string) {
         </div>
 
         <div v-else-if="route.query.tab === 'security' && vulnerabilities" class="gl-p-5">
+          <p class="gl-mb-4 gl-text-subtle">
+            <span v-for="sev in severityRank.filter((k) => vulnTotals.counts[k])" :key="sev" class="gl-mr-4 gl-capitalize"><strong>{{ vulnTotals.counts[sev] }}</strong> {{ sev }}</span>
+            <span v-if="vulnerabilities.length < vulnTotals.total">Showing {{ vulnerabilities.length }} of {{ vulnTotals.total }}</span>
+          </p>
           <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
             <thead role="rowgroup"><tr role="row">
               <th role="columnheader" style="width:110px"><div>Severity</div></th>
@@ -314,7 +323,7 @@ async function act(path: string) {
               <th role="columnheader"><div>Image</div></th>
             </tr></thead>
             <tbody role="rowgroup">
-              <tr v-for="(v, i) in vulnerabilities.slice(0, vulnShown)" :key="i" role="row">
+              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row">
                 <td role="cell" data-label="Severity"><div class="gl-capitalize">{{ v.severity.toLowerCase() }}</div></td>
                 <td role="cell" data-label="Vulnerability"><div :title="v.description">{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
@@ -323,9 +332,6 @@ async function act(path: string) {
               </tr>
             </tbody>
           </table>
-          <button v-if="vulnShown < vulnerabilities.length" type="button" class="btn gl-button btn-default btn-md" @click="vulnShown += 200">
-            <span class="gl-button-text">Show more ({{ vulnerabilities.length - vulnShown }} remaining)</span>
-          </button>
         </div>
 
         <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">

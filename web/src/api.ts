@@ -45,6 +45,8 @@ export interface Vulnerability {
   severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; description?: string
 }
 
+export interface VulnerabilityReport { total: number; counts: Record<string, number>; vulnerabilities: Vulnerability[] }
+
 export interface Delivery {
   id: number;
   received_at: string;

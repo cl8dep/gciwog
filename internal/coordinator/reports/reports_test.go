@@ -112,7 +112,7 @@ func TestContainerScanningParser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vs := data.([]any)
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
 	if len(vs) != 1 {
 		t.Fatalf("want 1 vulnerability, got %d", len(vs))
 	}
@@ -129,7 +129,7 @@ func TestContainerScanningEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if vs := data.([]any); len(vs) != 0 {
+	if vs := data.(map[string]any)["vulnerabilities"].([]any); len(vs) != 0 {
 		t.Errorf("want none, got %v", vs)
 	}
 }
@@ -140,7 +140,39 @@ func TestContainerScanningNameFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := data.([]any)[0].(map[string]any)["name"]; got != "first line" {
+	if got := data.(map[string]any)["vulnerabilities"].([]any)[0].(map[string]any)["name"]; got != "first line" {
 		t.Errorf("name = %v", got)
+	}
+}
+
+func TestContainerScanningCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"vulnerabilities":[`)
+	for i := 0; i < 600; i++ {
+		sev := "Low"
+		if i >= 598 {
+			sev = "Critical"
+		}
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"severity":"` + sev + `","name":"v"}`)
+	}
+	b.WriteString("]}")
+	data, err := For("container_scanning").Parse(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := data.(map[string]any)
+	vs := m["vulnerabilities"].([]any)
+	if len(vs) != 500 || m["total"] != float64(600) {
+		t.Fatalf("got %d shown of %v", len(vs), m["total"])
+	}
+	if vs[0].(map[string]any)["severity"] != "Critical" {
+		t.Errorf("worst findings must come first")
+	}
+	counts := m["counts"].(map[string]any)
+	if counts["critical"] != float64(2) || counts["low"] != float64(598) {
+		t.Errorf("counts = %v", counts)
 	}
 }
