@@ -42,7 +42,18 @@ func (a *Auth) CanRead(forgeName, login, repo string) bool {
 		return false
 	}
 	return slices.ContainsFunc(ss, func(s Session) bool {
-		return slices.Contains(a.admins, s.Login) || s.Repos[repo] >= forge.Read
+		return a.isAdmin(s.Forge, s.Login) || s.Repos[repo] >= forge.Read
+	})
+}
+
+// isAdmin tells whether login on forgeName is listed in the admins, as "forge:login". A bare login counts only
+// when a single forge is connected, so it cannot match a same-named user of another forge.
+func (a *Auth) isAdmin(forgeName, login string) bool {
+	return slices.ContainsFunc(a.admins, func(e string) bool {
+		if f, l, ok := strings.Cut(e, ":"); ok {
+			return f == forgeName && l == login
+		}
+		return len(a.logins) == 1 && e == login
 	})
 }
 

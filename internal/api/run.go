@@ -160,6 +160,10 @@ func (s *server) runPipeline(c *gin.Context) {
 			name = u.Login
 		}
 		author = &forge.Author{Name: name}
+		// The login only counts on the forge it belongs to; the access decision looks it up there.
+		if u.Forge == req.Forge {
+			author.Login = u.Login
+		}
 	}
 	pid, err := s.ctl.RunPipeline(req.Forge, req.Repo, req.Ref, req.Tag, vars, author)
 	if err != nil {

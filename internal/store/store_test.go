@@ -476,7 +476,7 @@ func TestCanReadMatchesForgeAndLogin(t *testing.T) {
 	s.CreateSession(auth.Session{ID: "a", Forge: "github", Login: "ana", Repos: map[string]forge.Access{"acme/other": forge.Read}, Expires: exp})
 	s.CreateSession(auth.Session{ID: "b", Forge: "github", Login: "root", Expires: exp})
 	s.CreateSession(auth.Session{ID: "c", Forge: "forgejo", Login: "old", Repos: map[string]forge.Access{"acme/other": forge.Read}, Expires: time.Now().Add(-time.Minute)})
-	a := auth.New(nil, s, []string{"root"}, "")
+	a := auth.New(map[string]forge.Login{"github": nil, "forgejo": nil}, s, []string{"github:root"}, "")
 	for _, c := range []struct {
 		forge, login string
 		want         bool

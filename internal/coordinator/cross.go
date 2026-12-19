@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 )
 
@@ -131,15 +132,24 @@ func (s *Server) projectAccess(j *pipeline.Job) map[string]error {
 	s.mu.Unlock()
 	out := map[string]error{}
 	for _, repo := range repos {
-		switch {
-		case !trusted:
-			out[repo] = errors.New("a pipeline from a fork that nobody approved cannot read other projects' artifacts")
-		case s.canRead == nil || strings.EqualFold(repo, own):
-		case author == nil || author.Login == "" || !s.canRead(forgeName, author.Login, repo):
-			out[repo] = errors.New("the user who ran the pipeline cannot read that project (they must have signed in with access to it)")
+		if err := s.readDenied(forgeName, own, author, trusted, repo, "read other projects' artifacts"); err != nil {
+			out[repo] = err
 		}
 	}
 	return out
+}
+
+// readDenied is why a pipeline of own, started by author, cannot use repo (what is the action refused), nil when it can.
+func (s *Server) readDenied(forgeName, own string, author *forge.Author, trusted bool, repo, what string) error {
+	switch {
+	case !trusted:
+		return fmt.Errorf("a pipeline from a fork that nobody approved cannot %s", what)
+	case s.canRead == nil || strings.EqualFold(repo, own):
+		return nil
+	case author == nil || author.Login == "" || !s.canRead(forgeName, author.Login, repo):
+		return errors.New("the user who ran the pipeline cannot read that project (they must have signed in with access to it)")
+	}
+	return nil
 }
 
 // fromRef tells whether p is a plain branch pipeline of n's project and ref: not a tag, child, merge request or fork pipeline.

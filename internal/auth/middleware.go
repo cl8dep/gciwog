@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"slices"
 
 	"github.com/gin-gonic/gin"
 )
@@ -57,7 +56,7 @@ func (a *Auth) user(r *http.Request) (*User, int, string) {
 			return nil, http.StatusInternalServerError, err.Error()
 		}
 		if s != nil {
-			return &User{Login: s.Login, Name: s.Name, Admin: slices.Contains(a.admins, s.Login), repos: s.Repos}, 0, ""
+			return &User{Forge: s.Forge, Login: s.Login, Name: s.Name, Admin: a.isAdmin(s.Forge, s.Login), repos: s.Repos}, 0, ""
 		}
 	}
 	return nil, http.StatusUnauthorized, "sign in first"

@@ -277,3 +277,68 @@ func TestNeedsProjectParse(t *testing.T) {
 		}
 	}
 }
+
+const triggerCI = "go: {trigger: {project: acme/other}, rules: [{when: always}]}\n"
+
+// triggerOutcome pushes acme/app as author and waits for its new trigger job to end, returning its state and trace.
+// Unlike push it does not wait for a pipeline count, since the trigger may add a downstream pipeline.
+func triggerOutcome(t *testing.T, p *proj, author *forge.Author) (state, trace string) {
+	t.Helper()
+	seen := map[int64]bool{}
+	p.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		for _, q := range ps {
+			seen[q.ID] = true
+		}
+	})
+	p.f.mu.Lock()
+	p.f.event = &forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc123", Author: author}
+	p.f.mu.Unlock()
+	p.r.do("POST", "/hooks/fake", "", nil, nil)
+	for range 300 {
+		p.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+			for _, q := range ps {
+				if j := q.Job("go"); j != nil && !seen[q.ID] {
+					state, trace = j.State, string(j.Trace)
+				}
+			}
+		})
+		if state == "failed" || state == "success" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return state, trace
+}
+
+func TestTriggerProjectNeedsReadAccess(t *testing.T) {
+	login := fakeLogin{
+		"ana": {Login: "ana", Repos: map[string]forge.Access{"acme/app": forge.Read, "acme/other": forge.Read}},
+		"zoe": {Login: "zoe", Repos: map[string]forge.Access{"acme/app": forge.Write}},
+	}
+	f := &fakeForge{config: triggerCI, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, login, nil)
+	signIn(t, ts.URL, "ana")
+	signIn(t, ts.URL, "zoe")
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	setConfig := func(c string) { f.mu.Lock(); f.config = c; f.mu.Unlock() }
+
+	st, denied := triggerOutcome(t, p, &forge.Author{Login: "zoe"})
+	if st != "failed" || !strings.Contains(denied, "cannot read that project") {
+		t.Errorf("author without access: %s %q", st, denied)
+	}
+	setConfig("go: {trigger: {project: acme/ghost}, rules: [{when: always}]}\n")
+	if st, tr := triggerOutcome(t, p, &forge.Author{Login: "zoe"}); st != "failed" || tr != denied {
+		t.Errorf("missing project: %s %q, want the error of a forbidden one: %q", st, tr, denied)
+	}
+	setConfig(triggerCI)
+	if st, tr := triggerOutcome(t, p, &forge.Author{Login: "ana"}); st != "success" {
+		t.Errorf("author with access: %s %q", st, tr)
+	}
+}
+
+func TestTriggerProjectLocalMode(t *testing.T) {
+	p := newProj(t, triggerCI)
+	if st, tr := triggerOutcome(t, p, nil); st != "success" {
+		t.Errorf("local mode: %s %q", st, tr)
+	}
+}

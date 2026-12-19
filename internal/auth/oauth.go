@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ func (a *Auth) Routes(rt gin.IRouter) {
 			return
 		}
 		// Any forge account can authorize the App; only those with something to see get a session.
-		if len(u.Repos) == 0 && !slices.Contains(a.admins, u.Login) {
+		if len(u.Repos) == 0 && !a.isAdmin(provider, u.Login) {
 			slog.Info(fmt.Sprintf("sign in: %s has no repositories on %s, refused", u.Login, provider))
 			http.Error(w, u.Login+" has no access to a repository with gciwog installed. Ask the repository's owner for access.", http.StatusForbidden)
 			return

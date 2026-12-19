@@ -8,6 +8,7 @@ import (
 
 // User is who makes a request.
 type User struct {
+	Forge       string // the forge the user signed in through
 	Login, Name string
 	Admin       bool
 	Local       bool // local mode: nobody signed in, the request comes from this machine
