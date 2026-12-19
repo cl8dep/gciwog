@@ -30,3 +30,23 @@ func TestIsAdmin(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminWarnings(t *testing.T) {
+	two := map[string]forge.Login{"github": nil, "forgejo": nil}
+	one := map[string]forge.Login{"github": nil}
+	for _, c := range []struct {
+		logins map[string]forge.Login
+		admins []string
+		want   int
+	}{
+		{two, []string{"root"}, 1},
+		{two, []string{"github:root", "forgejo:ana"}, 0},
+		{two, []string{"gitlab:root"}, 1},
+		{one, []string{"root", "github:ana"}, 0},
+		{one, []string{"forgejo:ana"}, 1},
+	} {
+		if got := New(c.logins, nil, c.admins, "").AdminWarnings(); len(got) != c.want {
+			t.Errorf("%v with %d forges: %v, want %d warnings", c.admins, len(c.logins), got, c.want)
+		}
+	}
+}

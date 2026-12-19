@@ -259,7 +259,7 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	mux := gin.New()
 	srv.Routes(mux)
 	a.Routes(mux)
-	api.Routes(mux, st, srv, a, nil)
+	api.Routes(mux, st, srv, a, nil, "dev")
 	ts := httptest.NewServer(mux)
 	t.Cleanup(func() { ts.Close(); srv.Close(); st.Close() })
 	return srv, ts

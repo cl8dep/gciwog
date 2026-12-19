@@ -21,5 +21,5 @@ func (s *server) userRoutes(g gin.IRouter) {
 // @Router  /user [get]
 func (s *server) getUser(c *gin.Context) {
 	u := auth.From(c.Request)
-	c.JSON(http.StatusOK, User{Login: u.Login, Name: u.Name, Admin: u.Admin, Local: u.Local, ReadOnly: u.ReadOnly})
+	c.JSON(http.StatusOK, User{Login: u.Login, Name: u.Name, Admin: u.Admin, Local: u.Local, ReadOnly: u.ReadOnly, Version: s.version})
 }

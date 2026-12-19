@@ -188,6 +188,9 @@ func main() {
 	case len(cfg.Admins) == 0:
 		slog.Warn("no admins in the settings: nobody can manage runners")
 	}
+	for _, w := range a.AdminWarnings() {
+		slog.Warn(w)
+	}
 	go a.ExpireSessions()
 	opts := coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st}
 	if a.Enabled() {
@@ -256,7 +259,7 @@ func main() {
 	rt := gin.New()
 	rt.Use(gin.Recovery())
 	srv.Routes(rt)
-	api.Routes(rt, st, srv, a, forgeURLs)
+	api.Routes(rt, st, srv, a, forgeURLs, version)
 	ui.Routes(rt, a, publicURL)
 	slog.Info(fmt.Sprintf("listening on %s, UI at %s", *addr, publicURL))
 	log.Fatal(http.ListenAndServe(*addr, rt.Handler()))

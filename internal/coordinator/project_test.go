@@ -460,3 +460,134 @@ func TestNeedsProjectPlayAndRetryUseTheActor(t *testing.T) {
 		t.Error("retry without an actor should keep the author's access")
 	}
 }
+
+func actorLogins() fakeLogin {
+	return fakeLogin{
+		"ana": {Login: "ana", Repos: map[string]forge.Access{"acme/app": forge.Write, "acme/other": forge.Read}},
+		"zoe": {Login: "zoe", Repos: map[string]forge.Access{"acme/app": forge.Write}},
+	}
+}
+
+func lastJob(srv *coordinator.Server, name string) (j *pipeline.Job) {
+	srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		for _, q := range ps {
+			for _, x := range q.Jobs {
+				if x.Name == name && !x.Retried {
+					j = x
+				}
+			}
+		}
+	})
+	return
+}
+
+// A manual trigger:project runs with the access of whoever played it.
+func TestTriggerProjectPlayedByActor(t *testing.T) {
+	f := &fakeForge{config: "go: {trigger: {project: acme/other}, when: manual}\n", files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, actorLogins(), nil)
+	signIn(t, ts.URL, "ana")
+	signIn(t, ts.URL, "zoe")
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	p.push("acme/app", "main", &forge.Author{Login: "ana"})
+	id := lastJob(srv, "go").ID
+	if err := srv.Play(id, &forge.Author{Login: "zoe"}); err != nil {
+		t.Fatal(err)
+	}
+	var state, trace string
+	for range 300 {
+		j := lastJob(srv, "go")
+		srv.Read(func([]*pipeline.Pipeline, map[int64]*pipeline.Job) { state, trace = j.State, string(j.Trace) })
+		if state == "failed" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if state != "failed" || !strings.Contains(trace, "cannot read that project") {
+		t.Fatalf("trigger played by a user without access: %s %q", state, trace)
+	}
+	p.f.mu.Lock()
+	p.f.config = "go2: {trigger: {project: acme/other}, when: manual}\n"
+	p.f.mu.Unlock()
+	p.push("acme/app", "main", &forge.Author{Login: "zoe"}) // zoe's pipeline, played by ana, who can read it
+	if err := srv.Play(lastJob(srv, "go2").ID, &forge.Author{Login: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 300 {
+		j := lastJob(srv, "go2")
+		srv.Read(func([]*pipeline.Pipeline, map[int64]*pipeline.Job) { state = j.State })
+		if state == "success" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if state != "success" {
+		t.Fatalf("trigger played by a user with access: %s", state)
+	}
+	// The child keeps the parent's author for attribution, and its jobs carry the actor for access.
+	srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		child := ps[len(ps)-1]
+		if child.Event.Repo != "acme/other" || child.Event.Author == nil || child.Event.Author.Login != "zoe" {
+			t.Errorf("child pipeline: %s author %+v", child.Event.Repo, child.Event.Author)
+		}
+		for _, cj := range child.Jobs {
+			if cj.Actor == nil || cj.Actor.Login != "ana" {
+				t.Errorf("child job %s actor %+v", cj.Name, cj.Actor)
+			}
+		}
+	})
+	// A played trigger reports running and then its result, never pending after running.
+	f.mu.Lock()
+	got := strings.Join(f.statuses, " ")
+	f.mu.Unlock()
+	if i := strings.Index(got, "go2=running"); i < 0 || strings.Contains(got[i:], "go2=pending") {
+		t.Errorf("pending after running: %s", got)
+	}
+}
+
+// The actor survives a restart and automatic retries, and a forge mismatch is named in the trace.
+func TestActorPersistsAndMismatchIsNamed(t *testing.T) {
+	ci := "use: {script: [x], when: manual, retry: {max: 2, when: script_failure}, needs: [{project: acme/other, job: build, ref: main, artifacts: true}]}\n"
+	db := filepath.Join(t.TempDir(), "ci.db")
+	f := &fakeForge{config: ci, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, db, f, actorLogins(), nil)
+	signIn(t, ts.URL, "ana")
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	p.push("acme/other", "main", &forge.Author{Login: "ana"})
+	p.run("success", "success")
+	p.push("acme/app", "main", &forge.Author{Login: "ana"})
+	id := lastJob(srv, "use").ID
+
+	// Played by someone signed in through another forge (no login here): denied, with that reason.
+	if err := srv.Play(id, &forge.Author{Name: "Zoe"}); err != nil {
+		t.Fatal(err)
+	}
+	if j := p.r.take(); j != nil {
+		t.Fatalf("started: %+v", j)
+	}
+	if tr := p.lastTrace("use"); !strings.Contains(tr, "different forge") {
+		t.Errorf("trace %q", tr)
+	}
+
+	// Retried by ana, the job is still pending across a restart and keeps her as the actor.
+	if err := srv.Retry(id, &forge.Author{Login: "ana"}); err != nil {
+		t.Fatal(err)
+	}
+	if a := lastJob(srv, "use").Actor; a == nil || a.Login != "ana" {
+		t.Fatalf("actor before restart: %+v", a)
+	}
+	srv.Close()
+	srv, ts = newServerWithLogin(t, db, f, actorLogins(), nil)
+	if a := lastJob(srv, "use").Actor; a == nil || a.Login != "ana" {
+		t.Fatalf("actor after restart: %+v", a)
+	}
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	j := r.take()
+	if j == nil {
+		t.Fatal("the retried job did not start")
+	}
+	// An automatic retry keeps the actor.
+	r.do("PUT", "/api/v4/jobs/"+itoa(j.ID), j.Token, []byte(`{"state":"failed","failure_reason":"script_failure","exit_code":1}`), nil)
+	if a := lastJob(srv, "use").Actor; a == nil || a.Login != "ana" || lastJob(srv, "use").Attempt < 3 {
+		t.Errorf("automatic retry: actor %+v attempt %d", a, lastJob(srv, "use").Attempt)
+	}
+}

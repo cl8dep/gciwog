@@ -31,7 +31,7 @@ func TestReadOnly(t *testing.T) {
 	a.ReadOnly = true
 	rt := gin.New()
 	a.Routes(rt)
-	api.Routes(rt, st, srv, a, nil)
+	api.Routes(rt, st, srv, a, nil, "v1.2.3")
 	ts := httptest.NewServer(rt)
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	e := &env{t, srv, st, ts.URL}
@@ -40,7 +40,7 @@ func TestReadOnly(t *testing.T) {
 
 	var u api.User
 	e.do(nil, "GET", "/api/v1/user", "", &u)
-	if !u.ReadOnly || u.Admin || u.Local {
+	if !u.ReadOnly || u.Admin || u.Local || u.Version != "v1.2.3" {
 		t.Errorf("user: %+v", u)
 	}
 	var ps []api.Pipeline

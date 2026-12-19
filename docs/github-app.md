@@ -40,4 +40,4 @@ GITHUB_CLIENT_SECRET=<client secret> \
 ./bin/gciwog
 ```
 
-Put your GitHub login under `admins` in `gciwog.yaml` to manage runners once signed in. Start the runner as in the README, add a `.gitlab-ci.yml` to an installed repo (see [`examples/.gitlab-ci.yml`](../examples/.gitlab-ci.yml)) and push. Each job appears as a `gciwog/<job>` commit status whose Details link opens the job in the UI.
+Put your GitHub login under `admins` in `gciwog.yaml` (as `github:<login>`; a bare login works only while GitHub is the single forge with sign in) to manage runners once signed in. Start the runner as in the README, add a `.gitlab-ci.yml` to an installed repo (see [`examples/.gitlab-ci.yml`](../examples/.gitlab-ci.yml)) and push. Each job appears as a `gciwog/<job>` commit status whose Details link opens the job in the UI.

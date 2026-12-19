@@ -613,7 +613,7 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	out := []change{{j, state}}
 	retried := false
 	if state == pipeline.Failed && autoRetry(j) {
-		if n, err := s.retry(j); err != nil {
+		if n, err := s.retry(j, j.Actor); err != nil {
 			slog.Info(fmt.Sprintf("job %d: retry: %v", j.ID, err))
 		} else {
 			out = append(out, change{n, pipeline.Pending})
@@ -697,9 +697,16 @@ func (s *Server) Play(id int64, actor *forge.Author) error {
 	j.Actor = actor
 	j.State, j.When = pipeline.Pending, "on_success" // its upstream already passed
 	s.save(j)
+	slog.Info(fmt.Sprintf("job %d (%s) started by hand", j.ID, j.Name))
+	if j.Spec.Trigger != nil {
+		// A trigger job starts from advance, not when a runner asks, so only what advance did is reported.
+		started := s.advance(j.Pipeline)
+		s.mu.Unlock()
+		s.reportAll(started)
+		return nil
+	}
 	pid, pstatus := j.Pipeline.ID, j.Pipeline.Status()
 	s.mu.Unlock()
-	slog.Info(fmt.Sprintf("job %d (%s) started by hand", j.ID, j.Name))
 	s.report(j, pipeline.Pending)
 	s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: pid, Name: j.Name, Status: pipeline.Pending})
 	s.bus.publish("pipeline", pipelineEvent{ID: pid, Status: pstatus})

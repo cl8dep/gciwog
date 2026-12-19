@@ -57,5 +57,22 @@ func (a *Auth) isAdmin(forgeName, login string) bool {
 	})
 }
 
+// AdminWarnings lists admins entries that match nobody: a bare login with two or more forges signing in, and
+// a forge:login whose forge does not sign in.
+func (a *Auth) AdminWarnings() []string {
+	var out []string
+	for _, e := range a.admins {
+		f, _, ok := strings.Cut(e, ":")
+		_, known := a.logins[f]
+		switch {
+		case !ok && len(a.logins) > 1:
+			out = append(out, fmt.Sprintf("admin %q matches nobody: with several forges, write it as forge:login", e))
+		case ok && !known:
+			out = append(out, fmt.Sprintf("admin %q names forge %q, which has no sign in configured", e, f))
+		}
+	}
+	return out
+}
+
 // Enabled tells whether people sign in, as opposed to local mode.
 func (a *Auth) Enabled() bool { return len(a.logins) > 0 }
