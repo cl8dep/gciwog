@@ -7,6 +7,7 @@ export interface ConfirmOptions {
   body: string;
   warning?: string;
   primaryText: string;
+  variant?: 'danger' | 'confirm';
 }
 
 export const pending = shallowRef<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
@@ -19,5 +20,5 @@ export function confirmAction(o: ConfirmOptions): Promise<boolean> {
 // A manual job with a manual_confirmation message asks first; a scheduled job or one without a message never does.
 export function confirmPlay(j: { name: string; status: string; manual_confirmation?: string }): Promise<boolean> {
   if (j.status !== 'manual' || !j.manual_confirmation) return Promise.resolve(true);
-  return confirmAction({ title: `Run ${j.name}?`, body: clip(j.manual_confirmation), primaryText: 'Run job' });
+  return confirmAction({ title: `Run ${j.name}?`, body: clip(j.manual_confirmation), primaryText: 'Run job', variant: 'confirm' });
 }

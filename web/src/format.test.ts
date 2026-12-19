@@ -22,4 +22,6 @@ test('clip', () => {
   assert.equal(clip('short'), 'short');
   assert.equal(clip('a'.repeat(500)), 'a'.repeat(500));
   assert.equal(clip('a'.repeat(501)), `${'a'.repeat(500)}…`);
+  assert.equal(clip('😀'.repeat(501)), `${'😀'.repeat(500)}…`);
+  assert.equal(clip('😀'.repeat(500)), '😀'.repeat(500));
 });

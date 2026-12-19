@@ -65,5 +65,6 @@ export const words = (s: string) => s.replaceAll('_', ' ');
 
 // The message comes from a YAML file that can be a fork's: only its display is capped.
 export function clip(s: string, max = 500): string {
-  return s.length > max ? `${s.slice(0, max)}…` : s;
+  const chars = Array.from(s);
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : s;
 }

@@ -12,6 +12,7 @@ func TestManualConfirmation(t *testing.T) {
 		"not manual":  {"j: {script: [x], manual_confirmation: 'Sure?'}", ""},
 		"kept as is":  {"j: {script: [x], when: manual, manual_confirmation: 'Run $CI_COMMIT_REF_NAME?'}", "Run $CI_COMMIT_REF_NAME?"},
 		"stop job":    {"j: {script: [x], when: manual, manual_confirmation: 'Stop it?', environment: {name: e, action: stop}}", "Stop it?"},
+		"alias":       {"x: &msg 'Sure?'\nj: {script: [x], when: manual, manual_confirmation: *msg}", "Sure?"},
 		"quoted text": {"j: {script: [x], when: manual, manual_confirmation: '42'}", "42"},
 	} {
 		jobs, err := Parse([]byte(tc.yml), nil)

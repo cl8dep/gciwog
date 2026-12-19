@@ -265,6 +265,9 @@ func manualConfirmation(n *yaml.Node) (string, error) {
 	if v == nil {
 		return "", nil
 	}
+	for v.Kind == yaml.AliasNode {
+		v = v.Alias
+	}
 	if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
 		return "", fmt.Errorf("line %d: manual_confirmation must be a string", v.Line)
 	}
