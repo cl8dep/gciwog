@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -258,6 +259,39 @@ func TestCoverageReportPathAndDuplicates(t *testing.T) {
 		_, err := Parse([]byte("cov-job:\n  script: [x]\n  artifacts:\n    reports:\n      "+in+"\n"), nil)
 		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "cov-job") {
 			t.Errorf("%q:\n got %v\nwant %q naming the job", in, err, want)
+		}
+	}
+}
+
+func TestDefaultRetry(t *testing.T) {
+	const def = "default:\n  retry: {max: 2, when: [runner_system_failure], exit_codes: [137]}\n"
+	full := &Retry{Max: 2, When: []string{"runner_system_failure"}, ExitCodes: []int{137}}
+	for name, c := range map[string]struct {
+		yaml string
+		want *Retry
+	}{
+		"inherited":         {def + "a: {script: [x]}\n", full},
+		"integer form":      {"default: {retry: 1}\na: {script: [x]}\n", &Retry{Max: 1, When: []string{"always"}}},
+		"job overrides":     {def + "a: {script: [x], retry: 1}\n", &Retry{Max: 1, When: []string{"always"}}},
+		"job zero":          {def + "a: {script: [x], retry: 0}\n", &Retry{When: []string{"always"}}},
+		"inherit false":     {def + "a: {script: [x], inherit: {default: false}}\n", nil},
+		"inherit other key": {def + "a: {script: [x], inherit: {default: [image]}}\n", nil},
+		"inherit retry":     {def + "a: {script: [x], inherit: {default: [retry]}}\n", full},
+	} {
+		jobs, err := Parse([]byte(c.yaml), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := jobs[0].Spec.Retry; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v want %+v", name, got, c.want)
+		}
+	}
+	for in, want := range map[string]string{
+		"default: {retry: 3}\na: {script: [x]}\n":              "retry: max must be 0, 1 or 2",
+		"default: {retry: {when: [nope]}}\na: {script: [x]}\n": "when: nope is not a failure reason",
+	} {
+		if _, err := Parse([]byte(in), nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q:\n got %v\nwant %q", in, err, want)
 		}
 	}
 }
