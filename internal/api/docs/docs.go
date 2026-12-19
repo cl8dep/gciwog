@@ -836,6 +836,245 @@ const docTemplate = `{
                 }
             }
         },
+        "/trigger/pipeline": {
+            "post": {
+                "description": "Like GitLab's trigger API. The form fields are token, ref (the default branch when empty), tag (true when\nref is a tag) and variables[KEY]=value. The pipeline has CI_PIPELINE_SOURCE=trigger. No session is needed;\nthe token is read from the body only, so it never reaches a URL log.",
+                "consumes": [
+                    "application/x-www-form-urlencoded"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "pipelines"
+                ],
+                "summary": "Start a pipeline with a trigger token",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Trigger token of the repository",
+                        "name": "token",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Branch or tag",
+                        "name": "ref",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "ref is a tag",
+                        "name": "tag",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "variables[KEY]=value, repeatable",
+                        "name": "variables",
+                        "in": "formData"
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PipelineRef"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unknown or revoked token",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "The instance is read-only",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/triggers": {
+            "get": {
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "List the trigger tokens of a repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Organization",
+                        "name": "org",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Repository",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.Trigger"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "The token is in the response only; anyone holding it can start pipelines in the repository.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Create a trigger token for a repository",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Organization",
+                        "name": "org",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Repository",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "description": "Only description is read",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.Trigger"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.CreatedTrigger"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/triggers/{id}": {
+            "delete": {
+                "tags": [
+                    "settings"
+                ],
+                "summary": "Revoke a trigger token",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Token ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Forge",
+                        "name": "forge",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Organization",
+                        "name": "org",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Repository",
+                        "name": "repo",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/user": {
             "get": {
                 "produces": [
@@ -923,6 +1162,13 @@ const docTemplate = `{
                 "run_untagged": {
                     "type": "boolean"
                 },
+                "running_jobs": {
+                    "description": "Jobs it is running now",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "tags": {
                     "type": "array",
                     "items": {
@@ -938,6 +1184,26 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CreatedTrigger": {
+            "type": "object",
+            "properties": {
+                "created": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_used": {
+                    "type": "string"
+                },
+                "token": {
                     "type": "string"
                 }
             }
@@ -988,7 +1254,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "manual_confirmation": {
-                    "description": "Asked in the UI before playing the job",
+                    "description": "asked in the UI before playing the job",
                     "type": "string"
                 },
                 "name": {
@@ -1001,7 +1267,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "run_at": {
-                    "description": "When a scheduled job starts",
+                    "description": "when a scheduled job starts",
                     "type": "string"
                 },
                 "stage": {
@@ -1069,7 +1335,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "manual_confirmation": {
-                    "description": "Asked in the UI before playing the job",
+                    "description": "asked in the UI before playing the job",
                     "type": "string"
                 },
                 "name": {
@@ -1089,7 +1355,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "run_at": {
-                    "description": "When a scheduled job starts",
+                    "description": "when a scheduled job starts",
                     "type": "string"
                 },
                 "runner": {
@@ -1151,7 +1417,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "manual_confirmation": {
-                    "description": "Asked in the UI before playing the job",
+                    "description": "asked in the UI before playing the job",
                     "type": "string"
                 },
                 "name": {
@@ -1167,7 +1433,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "run_at": {
-                    "description": "When a scheduled job starts",
+                    "description": "when a scheduled job starts",
                     "type": "string"
                 },
                 "stage": {
@@ -1275,6 +1541,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "repo": {
+                    "type": "string"
+                },
+                "repo_url": {
+                    "description": "the repository on its forge, when the forge has a URL",
                     "type": "string"
                 },
                 "sha": {
@@ -1390,6 +1660,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "repo": {
+                    "type": "string"
+                },
+                "repo_url": {
+                    "description": "the repository on its forge, when the forge has a URL",
                     "type": "string"
                 },
                 "sha": {
@@ -1529,6 +1803,13 @@ const docTemplate = `{
                 "run_untagged": {
                     "type": "boolean"
                 },
+                "running_jobs": {
+                    "description": "Jobs it is running now",
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
                 "tags": {
                     "type": "array",
                     "items": {
@@ -1578,6 +1859,23 @@ const docTemplate = `{
                 "size": {
                     "description": "The log's length so far",
                     "type": "integer"
+                }
+            }
+        },
+        "api.Trigger": {
+            "type": "object",
+            "properties": {
+                "created": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_used": {
+                    "type": "string"
                 }
             }
         },

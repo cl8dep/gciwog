@@ -3,6 +3,7 @@ package api_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -71,5 +72,8 @@ func TestReadOnly(t *testing.T) {
 	e.do(nil, "GET", "/api/v1/pipelines/1", "", &d)
 	if d.Status == "canceled" {
 		t.Error("the cancel went through")
+	}
+	if resp, err := http.PostForm(e.url+"/api/v1/trigger/pipeline", url.Values{"token": {"glptt-x"}}); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Errorf("trigger on a read-only instance: %v %v", resp, err)
 	}
 }

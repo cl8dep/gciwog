@@ -27,6 +27,8 @@ export interface JobDetail extends Job {
   queued: number; exit_code?: number; attempt: number; tags: string[]; runner?: Runner; environment?: string
   artifacts: Artifact[]; log_expired?: boolean; pipeline: Pipeline; stage_jobs: Job[]; latest_id?: number; can_write: boolean
 }
+export interface Trigger { id: number; description: string; created: string; last_used?: string }
+export interface CreatedTrigger extends Trigger { token: string }
 export interface ForkPolicy { policy: string; inherited: string }
 export interface PipelineArtifact extends Artifact { job_id: number }
 export interface PipelineDetail extends Pipeline { jobs: Job[]; artifacts: PipelineArtifact[]; upstream?: PipelineRef; can_write: boolean }

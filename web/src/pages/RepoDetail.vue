@@ -8,6 +8,7 @@ import Empty from '../components/Empty.vue';
 import Icon from '../components/Icon.vue';
 import VarModal, { type VarModalState } from '../components/VarModal.vue';
 import ForkPolicy from '../components/ForkPolicy.vue';
+import TriggerTokens from '../components/TriggerTokens.vue';
 
 const route = useRoute();
 const forge = computed(() => String(route.query.forge ?? ''));
@@ -347,7 +348,10 @@ function toggleEnv(id: number) {
     </template>
   </template>
 
-  <ForkPolicy v-if="tab === 'settings'" :forge="forge" :org="org" :repo="repo" />
+  <template v-if="tab === 'settings'">
+    <ForkPolicy :forge="forge" :org="org" :repo="repo" />
+    <TriggerTokens :forge="forge" :org="org" :repo="repo" />
+  </template>
 
   <!-- Environments tab -->
   <template v-if="tab === 'environments'">
