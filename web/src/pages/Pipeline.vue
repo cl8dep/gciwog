@@ -224,7 +224,8 @@ async function act(path: string) {
             </div>
             <!-- Tests table: Suite | Name | Status | Execution time | Details -->
             <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Tests</h2>
-            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+            <p v-if="!drillCases.length" class="gl-text-subtle gl-text-sm">This job reported no test cases.</p>
+            <table v-else class="gl-w-full gl-text-sm" style="border-collapse:collapse">
               <thead>
                 <tr class="gl-border-b gl-border-default">
                   <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold" style="width:30%">Suite</th>
