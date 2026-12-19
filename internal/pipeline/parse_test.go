@@ -246,3 +246,18 @@ func TestCoverageReportRejectsInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageReportPathAndDuplicates(t *testing.T) {
+	for in, want := range map[string]string{
+		"coverage_report: {coverage_format: jacoco, path: [1, 2]}":                             "path: expected a list of strings",
+		"coverage_report: {coverage_format: jacoco, path: ''}":                                 "path: entries must not be empty",
+		"coverage_report: {coverage_format: jacoco, path: [a, '']}":                            "path: entries must not be empty",
+		"coverage_report: {coverage_format: jacoco}":                                           "path is required",
+		"cobertura: [a.xml]\n      coverage_report: {coverage_format: cobertura, path: b.xml}": "artifact type cobertura is already declared",
+	} {
+		_, err := Parse([]byte("cov-job:\n  script: [x]\n  artifacts:\n    reports:\n      "+in+"\n"), nil)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "cov-job") {
+			t.Errorf("%q:\n got %v\nwant %q naming the job", in, err, want)
+		}
+	}
+}

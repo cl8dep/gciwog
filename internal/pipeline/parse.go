@@ -1015,6 +1015,9 @@ func artifactsSpec(m map[string]any) ([]map[string]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reports:%s: %w", t, err)
 		}
+		if slices.ContainsFunc(out, func(a map[string]any) bool { return a["artifact_type"] == artifactType }) {
+			return nil, fmt.Errorf("reports:%s: artifact type %s is already declared by another report", t, artifactType)
+		}
 		format := reportFormats[artifactType]
 		if format == "" {
 			format = "raw"
@@ -1040,8 +1043,14 @@ func coverageReport(v any) (string, []string, error) {
 		return "", nil, fmt.Errorf("coverage_format must be cobertura or jacoco")
 	}
 	paths, err := strList(m["path"])
-	if err != nil || len(paths) == 0 {
-		return "", nil, fmt.Errorf("path is required: a string or a list of strings")
+	if err != nil {
+		return "", nil, fmt.Errorf("path: %w", err)
+	}
+	if len(paths) == 0 {
+		return "", nil, fmt.Errorf("path is required")
+	}
+	if slices.Contains(paths, "") {
+		return "", nil, fmt.Errorf("path: entries must not be empty")
 	}
 	return format, paths, nil
 }
