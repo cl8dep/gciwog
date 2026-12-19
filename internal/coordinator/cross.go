@@ -152,21 +152,24 @@ func (s *Server) readDenied(forgeName, own string, author *forge.Author, trusted
 	return nil
 }
 
-// fromRef tells whether p is a plain branch pipeline of n's project and ref: not a tag, child, merge request or fork pipeline.
+// fromRef tells whether p is a plain branch pipeline of n's project and ref: a push to the branch with no variables set by someone: not a tag, child, trigger, manual, merge request or fork pipeline.
 func fromRef(p *pipeline.Pipeline, forgeName string, n pipeline.Need) bool {
 	return p.ForgeName == forgeName && strings.EqualFold(p.Event.Repo, n.Project) && p.Event.Ref == n.Ref && !p.Event.Tag &&
-		p.Source != "parent_pipeline" && p.Event.MergeRequest == nil && p.Event.Fork == ""
+		(p.Source == "push" || p.Source == "") && len(p.Variables) == 0 && p.Event.MergeRequest == nil && p.Event.Fork == ""
 }
 
 // latestSuccess is the job n names in the newest pipeline of that project and ref where it succeeded.
 func (s *Server) latestSuccess(forgeName string, n pipeline.Need) *pipeline.Job {
-	var best *pipeline.Job
-	for _, q := range s.pipelines {
-		if j := q.Job(n.Job); j != nil && j.State == pipeline.Success && fromRef(q, forgeName, n) && (best == nil || q.ID > best.Pipeline.ID) {
-			best = j
+	for i := len(s.pipelines) - 1; i >= 0; i-- { // oldest first, so the first match from the end is the newest
+		q := s.pipelines[i]
+		if !fromRef(q, forgeName, n) {
+			continue
+		}
+		if j := q.Job(n.Job); j != nil && j.State == pipeline.Success {
+			return j
 		}
 	}
-	return best
+	return nil
 }
 
 // mayDownload tells whether running job o may download the archive of t: t is in o's pipeline, or one of the
