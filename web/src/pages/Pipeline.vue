@@ -130,6 +130,14 @@ async function run() {
 }
 run();
 
+useEvents('pipeline', (data) => {
+  const ev = data as { id: number; status: string };
+  if (!p.value || ev.id !== p.value.id) return;
+  p.value.status = ev.status;
+  // The event carries no finish time or duration; refetch once the status is final.
+  if (!active(ev.status)) run();
+});
+
 useEvents('job', (data) => {
   const ev = data as { id: number; pipeline_id: number; status: string };
   if (!p.value || ev.pipeline_id !== p.value.id) return;
