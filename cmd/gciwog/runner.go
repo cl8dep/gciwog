@@ -16,10 +16,10 @@ import (
 const runnerUsage = `usage:
   gciwog [--config file] runner create --name NAME [--tags a,b] [--run-untagged]
   gciwog [--config file] runner list
-  gciwog [--config file] runner delete ID`
+  gciwog [--config file] runner delete [--force] ID`
 
 // runnerCmd manages runners straight in the database, so it works on a read-only instance.
-// A running server sees a new runner at once and a deleted one within a minute.
+// A running server sees a new or deleted runner at once.
 func runnerCmd(st *store.Store, publicURL string, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(runnerUsage)
@@ -76,19 +76,39 @@ func runnerCmd(st *store.Store, publicURL string, args []string, out io.Writer) 
 			fmt.Fprintf(out, "%-5d %-24s %-24s %s\n", r.ID, r.Name, tags, contact)
 		}
 	case "delete":
-		if len(args) != 2 {
+		fs := flag.NewFlagSet("runner delete", flag.ContinueOnError)
+		fs.SetOutput(out)
+		force := fs.Bool("force", false, "delete it even while it runs jobs")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
 			return errors.New(runnerUsage)
 		}
-		id, err := strconv.ParseInt(args[1], 10, 64)
+		id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
 		if err != nil {
 			return fmt.Errorf("runner ID: %w", err)
+		}
+		running, err := st.RunningJobs()
+		if err != nil {
+			return err
+		}
+		if jobs := running[id]; len(jobs) > 0 {
+			ids := make([]string, len(jobs))
+			for i, j := range jobs {
+				ids[i] = "#" + strconv.FormatInt(j, 10)
+			}
+			if !*force {
+				return fmt.Errorf("runner %d is running jobs %s; they would keep running to the end, but no new job would start on it. Pass --force to delete it anyway", id, strings.Join(ids, ", "))
+			}
+			fmt.Fprintf(out, "Warning: runner %d is running jobs %s; they keep running to the end.\n", id, strings.Join(ids, ", "))
 		}
 		if err := st.DeleteRunner(id); errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("no runner %d", id)
 		} else if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Runner %d deleted; a running server stops accepting it within a minute.\n", id)
+		fmt.Fprintf(out, "Runner %d deleted.\n", id)
 	default:
 		return errors.New(runnerUsage)
 	}

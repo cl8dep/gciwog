@@ -1443,16 +1443,12 @@ func TestRunnersChangedByAnotherProcess(t *testing.T) {
 	if err := other.DeleteRunner(rn.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code := verify(); code != http.StatusOK {
-		t.Fatalf("within the cache minute the runner still works: %d", code)
-	}
-	srv.ExpireRunnerCache()
 	if code := verify(); code != http.StatusForbidden {
-		t.Fatalf("a runner deleted by another process after the cache minute: %d", code)
+		t.Fatalf("a runner deleted by another process: %d", code)
 	}
 }
 
-// gitlab-runner unregister right after an admin deleted the runner, while its token is cached.
+// gitlab-runner unregister right after an admin deleted the runner.
 func TestUnregisterDeletedRunner(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "ci.db")
 	srv, ts := newServer(t, dbPath, &fakeForge{})

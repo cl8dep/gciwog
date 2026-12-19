@@ -6,7 +6,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
 )
 
@@ -43,8 +46,17 @@ func TestRunnerCmd(t *testing.T) {
 	if out, _ := run("list"); !strings.Contains(out, "build-1") || !strings.Contains(out, "docker,linux") || !strings.Contains(out, "never") {
 		t.Errorf("list:\n%s", out)
 	}
-	if _, err := run("delete", "1"); err != nil {
+	// A runner that is running a job is deleted only with --force.
+	p := &pipeline.Pipeline{ID: 1, Event: forge.Event{Repo: "acme/app", Ref: "main"}, Created: time.Now()}
+	p.Jobs = []*pipeline.Job{{ID: 7, Pipeline: p, Name: "build", State: pipeline.Running, RunnerID: 1}}
+	if err := st.InsertPipeline(p); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := run("delete", "1"); err == nil || !strings.Contains(err.Error(), "#7") || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("deleting a busy runner without --force: %v", err)
+	}
+	if out, err := run("delete", "--force", "1"); err != nil || !strings.Contains(out, "Warning") {
+		t.Fatalf("delete --force: %q %v", out, err)
 	}
 	if r, _ := st.RunnerByToken(m[1]); r != nil {
 		t.Error("the deleted runner's token still authenticates")

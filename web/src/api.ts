@@ -21,7 +21,7 @@ export interface Job {
 export interface JobListItem extends Job { pipeline: Pipeline }
 export interface Runner {
   id: number; name: string; tags: string[]; run_untagged: boolean; contacted?: string; online: boolean
-  version?: string; platform?: string; executor?: string; ip?: string
+  version?: string; platform?: string; executor?: string; ip?: string; running_jobs?: number[]
 }
 export interface JobDetail extends Job {
   queued: number; exit_code?: number; attempt: number; tags: string[]; runner?: Runner; environment?: string

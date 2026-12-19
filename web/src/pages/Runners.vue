@@ -31,7 +31,11 @@ useEvents('runner', (data) => {
 });
 
 async function remove(r: Runner) {
-  if (!confirm(`Delete runner #${r.id} ${r.name}? It stops taking jobs right away.`)) return;
+  const jobs = r.running_jobs ?? [];
+  const busy = jobs.length
+    ? `\n\nWarning: it is running ${jobs.length === 1 ? 'job' : 'jobs'} ${jobs.map((id) => `#${id}`).join(', ')}. ${jobs.length === 1 ? 'It keeps' : 'They keep'} running to the end, but no new job starts on this runner.`
+    : '';
+  if (!confirm(`Delete runner #${r.id} ${r.name}? It stops taking jobs right away.${busy}`)) return;
   failed.value = '';
   try {
     await del(`/runners/${r.id}`);
