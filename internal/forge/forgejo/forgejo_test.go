@@ -279,7 +279,7 @@ func TestPullRequests(t *testing.T) {
 			`"base":{"ref":"main","sha":"aaa","repo":{"full_name":"acme/app"}}},` +
 			`"sender":{"id":0,"login":"","avatar_url":""}}`
 	}
-	ev, err := f.ParseWebhook(signed(pr("synchronize", "acme/app"), "pull_request"))
+	ev, err := f.ParseWebhook(signed(pr("synchronized", "acme/app"), "pull_request"))
 	if err != nil || ev == nil {
 		t.Fatalf("pull request: %v %v", ev, err)
 	}

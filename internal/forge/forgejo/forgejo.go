@@ -225,7 +225,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		return nil, err
 	}
 	pr := p.PullRequest
-	if p.Action != "opened" && p.Action != "synchronize" && p.Action != "reopened" {
+	if p.Action != "opened" && p.Action != "synchronized" && p.Action != "reopened" {
 		return nil, nil
 	}
 	if pr.Head.Repo == nil {
