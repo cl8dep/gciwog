@@ -51,3 +51,16 @@ func TestDelayedInRules(t *testing.T) {
 		t.Fatalf("%+v %v", jobs, err)
 	}
 }
+
+func TestDelayedJobStartInIgnoredByOtherRules(t *testing.T) {
+	yml := "j: {script: [x], start_in: 1 hour, rules: [{if: '$CI_COMMIT_BRANCH == \"main\"', when: delayed}, {when: on_success}]}"
+	for branch, want := range map[string]int{"main": 3600, "dev": 0} {
+		jobs, err := Parse([]byte(yml), &Context{Variables: map[string]string{"CI_COMMIT_BRANCH": branch}})
+		if err != nil || jobs[0].Spec.StartIn != want {
+			t.Errorf("%s: %+v %v", branch, jobs, err)
+		}
+	}
+	if _, err := Parse([]byte("j: {script: [x], start_in: 1 hour, rules: [{when: on_success, start_in: 1 hour}]}"), nil); err == nil {
+		t.Error("a rule's own start_in still needs delayed")
+	}
+}

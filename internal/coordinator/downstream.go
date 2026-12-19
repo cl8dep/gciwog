@@ -244,7 +244,7 @@ func (s *Server) Cancel(id int64) error {
 	j := s.jobs[id]
 	if j == nil || !pipeline.Active(j.State) || j.State == pipeline.Canceling {
 		s.mu.Unlock()
-		return fmt.Errorf("job %d is not pending or running", id)
+		return fmt.Errorf("job %d is not pending, scheduled or running", id)
 	}
 	changed := s.cancel(j)
 	changed = append(changed, s.advance(j.Pipeline)...)

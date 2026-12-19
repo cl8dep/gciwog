@@ -109,7 +109,7 @@ func (s *Store) Jobs(f JobFilter) ([]*pipeline.Job, int64, error) {
 		q = q.Where("pipeline_id IN (?)", repos(s.db.Model(&pipelineRow{}).Select("id"), "repo", f.Repos))
 	}
 	switch f.Scope {
-	case "pending", "running":
+	case "pending", "running", "scheduled":
 		q = q.Where("state = ?", f.Scope)
 	case "finished":
 		q = q.Where("state IN ?", []string{pipeline.Success, pipeline.Failed, pipeline.Canceled})

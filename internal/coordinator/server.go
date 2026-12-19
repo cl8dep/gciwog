@@ -616,6 +616,15 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	return append(out, s.settle(j.Pipeline)...)
 }
 
+// Close stops the timer that starts scheduled jobs.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+}
+
 // arm makes the timer fire at or before at. Call it with the lock held.
 func (s *Server) arm(at time.Time) {
 	if !s.timerAt.IsZero() && !at.Before(s.timerAt) {
@@ -649,7 +658,8 @@ func (s *Server) fireScheduled() {
 }
 
 // unschedule moves a scheduled job on: it waits for a runner, or starts its pipeline if it is a trigger.
-// Its upstream was over when it was scheduled. Call it with the lock held.
+// Its upstream was over when it was scheduled. When becomes on_success, so a retry of a job that
+// already ran its delay starts at once. Call it with the lock held.
 func (s *Server) unschedule(j *pipeline.Job) []change {
 	j.State, j.When, j.RunAt = pipeline.Pending, "on_success", time.Time{}
 	s.save(j)

@@ -18,7 +18,7 @@ export interface Job {
   started?: string; finished?: string; run_at?: string; duration: number; failure_reason?: string; retried?: boolean
   downstream?: PipelineRef; pipeline_id: number
 }
-export interface JobListItem extends Job { pipeline: Pipeline }
+export interface JobListItem extends Job { pipeline: Pipeline; can_write: boolean }
 export interface Runner {
   id: number; name: string; tags: string[]; run_untagged: boolean; contacted?: string; online: boolean
   version?: string; platform?: string; executor?: string; ip?: string; running_jobs?: number[]

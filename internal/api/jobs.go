@@ -39,7 +39,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 
 type listJobsQuery struct {
 	Page
-	Scope string `form:"scope,default=all" binding:"oneof=all pending running finished"`
+	Scope string `form:"scope,default=all" binding:"oneof=all pending scheduled running finished"`
 }
 
 // listJobs godoc
@@ -48,7 +48,7 @@ type listJobsQuery struct {
 // @Produce json
 // @Param   page     query int    false "Page, from 1"   default(1) minimum(1)
 // @Param   per_page query int    false "Items per page" default(20) minimum(1) maximum(100)
-// @Param   scope    query string false "Which jobs" default(all) Enums(all, pending, running, finished)
+// @Param   scope    query string false "Which jobs" default(all) Enums(all, pending, scheduled, running, finished)
 // @Success 200 {array}  JobListItem
 // @Header  200 {integer} X-Total "How many jobs match, across pages"
 // @Failure 400 {object} Error
@@ -67,8 +67,9 @@ func (s *server) listJobs(c *gin.Context) {
 		return
 	}
 	out := make([]JobListItem, 0, len(js))
+	who := auth.From(c.Request)
 	for _, j := range js {
-		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: s.toPipeline(j.Pipeline)})
+		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: s.toPipeline(j.Pipeline), CanWrite: who.Can(j.Pipeline.Event.Repo, forge.Write)})
 	}
 	list(c, out, total)
 }

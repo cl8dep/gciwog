@@ -125,15 +125,29 @@ func TestDelayedJobCanceled(t *testing.T) {
 	}
 }
 
-// Use case: the server restarts while a job is scheduled; it starts at its time, or at once if that has passed.
+// Use case: the server restarts while jobs are scheduled; one whose time passed meanwhile starts at once,
+// the other keeps waiting for its time.
 func TestDelayedJobSurvivesRestart(t *testing.T) {
+	const config = `
+stages: [a, b]
+first: {stage: a, script: [x]}
+past: {stage: b, script: [x], when: delayed, start_in: 1 hour}
+future: {stage: b, script: [x], when: delayed, start_in: 1 hour}
+`
 	db := filepath.Join(t.TempDir(), "ci.db")
-	_, r := schedule(t, db)
-	time.Sleep(1200 * time.Millisecond) // the time passes while the old server is gone too
-	srv, ts := newServer(t, db, &fakeForge{config: delayedConfig})
-	waitState(t, srv, "wait", "pending")
-	r = runner{t, ts.URL, r.token}
-	if got := r.run("success", "ok\n"); got != "wait" {
-		t.Fatalf("took %q", got)
+	srv, ts := newServer(t, db, &fakeForge{config: config})
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	r.run("success", "ok\n")
+	srv.SetRunAt(2, time.Now().Add(-time.Minute))
+	srv.SetRunAt(3, time.Now().Add(1500*time.Millisecond))
+	srv.Close() // the first server never fires them
+
+	srv, _ = newServer(t, db, &fakeForge{config: config})
+	waitState(t, srv, "past", "pending")
+	if s := look(srv); s.states["future"] != "scheduled" {
+		t.Fatalf("the future job started early: %+v", s)
 	}
+	waitState(t, srv, "future", "pending")
 }

@@ -452,6 +452,9 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 				startIn = rl.StartIn
 			}
 		}
+		if when != Delayed && rl.StartIn == nil {
+			startIn = nil // the job's start_in only applies when a rule leaves the job delayed
+		}
 		if rl.AllowFailure != nil {
 			allowFailure = rl.AllowFailure
 		}

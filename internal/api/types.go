@@ -95,6 +95,7 @@ type Job struct {
 type JobListItem struct {
 	Job
 	Pipeline Pipeline `json:"pipeline"`
+	CanWrite bool     `json:"can_write"`
 }
 
 type JobDetail struct {

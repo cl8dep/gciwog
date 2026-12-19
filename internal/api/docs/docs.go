@@ -155,6 +155,7 @@ const docTemplate = `{
                         "enum": [
                             "all",
                             "pending",
+                            "scheduled",
                             "running",
                             "finished"
                         ],
@@ -616,7 +617,7 @@ const docTemplate = `{
                 "tags": [
                     "pipelines"
                 ],
-                "summary": "Cancel a pipeline's running and pending jobs",
+                "summary": "Cancel a pipeline's running, scheduled and pending jobs",
                 "parameters": [
                     {
                         "type": "integer",
@@ -1118,6 +1119,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "allow_failure": {
+                    "type": "boolean"
+                },
+                "can_write": {
                     "type": "boolean"
                 },
                 "downstream": {
