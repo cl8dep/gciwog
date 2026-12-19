@@ -142,10 +142,10 @@ func (s *Server) projectAccess(j *pipeline.Job) map[string]error {
 	return out
 }
 
-// fromRef tells whether p is a plain branch pipeline of n's project and ref: not a tag, child, merge request or fork pipeline.
+// fromRef tells whether p is a plain branch pipeline of n's project and ref: a push to the branch with no variables set by someone: not a tag, child, trigger, manual, merge request or fork pipeline.
 func fromRef(p *pipeline.Pipeline, forgeName string, n pipeline.Need) bool {
 	return p.ForgeName == forgeName && strings.EqualFold(p.Event.Repo, n.Project) && p.Event.Ref == n.Ref && !p.Event.Tag &&
-		p.Source != "parent_pipeline" && p.Event.MergeRequest == nil && p.Event.Fork == ""
+		(p.Source == "push" || p.Source == "") && len(p.Variables) == 0 && p.Event.MergeRequest == nil && p.Event.Fork == ""
 }
 
 // latestSuccess is the job n names in the newest pipeline of that project and ref where it succeeded.

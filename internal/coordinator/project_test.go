@@ -277,3 +277,35 @@ func TestNeedsProjectParse(t *testing.T) {
 		}
 	}
 }
+
+// Runs somebody can steer (manual runs with variables, trigger:project) never count as the latest success.
+func TestNeedsProjectOnlyPushRuns(t *testing.T) {
+	p := newProj(t, `
+kid: {trigger: {project: acme/other, branch: main}, rules: [{if: '$CI_COMMIT_BRANCH == "trig"'}]}
+use:
+  script: [x]
+  needs: [{project: acme/other, job: build, ref: main, artifacts: true}]
+  rules: [{if: '$CI_COMMIT_BRANCH == "main"'}]
+`)
+	p.push("acme/other", "main", nil)
+	pushed := p.run("success", "success")
+	_, err := p.srv.RunPipeline("fake", "acme/other", "main", false, map[string]string{"X": "y"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.n++
+	waitReady(t, p.srv, p.n)
+	p.run("success", "success")
+	p.f.mu.Lock()
+	p.f.event = &forge.Event{Repo: "acme/app", Ref: "trig", Sha: "abc123"}
+	p.f.mu.Unlock()
+	p.r.do("POST", "/hooks/fake", "", nil, nil)
+	p.n += 2 // the push, and the pipeline its trigger job starts
+	waitReady(t, p.srv, p.n)
+	p.run("success", "success")
+	p.push("acme/app", "main", nil)
+	use := p.r.take()
+	if use == nil || len(use.Dependencies) != 1 || use.Dependencies[0].ID != pushed[0].ID {
+		t.Fatalf("dependencies: %+v, want the push run's job %d", use, pushed[0].ID)
+	}
+}
