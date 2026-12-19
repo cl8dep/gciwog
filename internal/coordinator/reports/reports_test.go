@@ -73,7 +73,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform"} {
+	for _, name := range []string{"junit", "terraform", "container_scanning"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
@@ -104,6 +104,86 @@ func TestTerraformParser(t *testing.T) {
 	}
 }
 
+func TestContainerScanningParser(t *testing.T) {
+	input := `{"version":"15.0.0","vulnerabilities":[{"name":"openssl: overflow","description":"bad","severity":"High",
+"solution":"upgrade","links":[{"name":"adv","url":"https://x.test/a"}],
+"identifiers":[{"type":"cwe","name":"CWE-787","value":"787","url":"https://cwe.test/787"},{"type":"cve","value":"CVE-2024-0001"}],
+"location":{"image":"alpine:3.18","dependency":{"package":{"name":"openssl"},"version":"3.1.0"}}}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
+	if len(vs) != 1 {
+		t.Fatalf("want 1 vulnerability, got %d", len(vs))
+	}
+	v := vs[0].(map[string]any)
+	if ids := v["identifiers"].([]any); len(ids) != 2 || ids[0].(map[string]any)["url"] != "https://cwe.test/787" {
+		t.Errorf("identifiers = %v", ids)
+	}
+	if ls := v["links"].([]any); len(ls) != 1 || ls[0].(map[string]any)["url"] != "https://x.test/a" {
+		t.Errorf("links = %v", ls)
+	}
+	for k, want := range map[string]string{"solution": "upgrade", "description": "bad", "severity": "High", "cve": "CVE-2024-0001", "package": "openssl", "version": "3.1.0", "image": "alpine:3.18"} {
+		if v[k] != want {
+			t.Errorf("%s = %v, want %s", k, v[k], want)
+		}
+	}
+}
+
+func TestContainerScanningEmpty(t *testing.T) {
+	data, err := For("container_scanning").Parse(strings.NewReader(`{"vulnerabilities":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vs := data.(map[string]any)["vulnerabilities"].([]any); len(vs) != 0 {
+		t.Errorf("want none, got %v", vs)
+	}
+}
+
+func TestContainerScanningNameFallback(t *testing.T) {
+	input := `{"vulnerabilities":[{"severity":"Low","description":"\n  first line\nsecond"}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := data.(map[string]any)["vulnerabilities"].([]any)[0].(map[string]any)["name"]; got != "first line" {
+		t.Errorf("name = %v", got)
+	}
+}
+
+func TestContainerScanningCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"vulnerabilities":[`)
+	for i := 0; i < 600; i++ {
+		sev := "Low"
+		if i >= 598 {
+			sev = "Critical"
+		}
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"severity":"` + sev + `","name":"v"}`)
+	}
+	b.WriteString("]}")
+	data, err := For("container_scanning").Parse(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := data.(map[string]any)
+	vs := m["vulnerabilities"].([]any)
+	if len(vs) != 500 || m["total"] != float64(600) {
+		t.Fatalf("got %d shown of %v", len(vs), m["total"])
+	}
+	if vs[0].(map[string]any)["severity"] != "Critical" {
+		t.Errorf("worst findings must come first")
+	}
+	counts := m["counts"].(map[string]any)
+	if counts["critical"] != float64(2) || counts["low"] != float64(598) {
+		t.Errorf("counts = %v", counts)
+	}
+}
+
 func TestJUnitEmptySuiteHasNoNullCases(t *testing.T) {
 	data, err := For("junit").Parse(strings.NewReader(`<testsuites><testsuite name="pkg/none" time="0"/></testsuites>`))
 	if err != nil {
@@ -112,5 +192,19 @@ func TestJUnitEmptySuiteHasNoNullCases(t *testing.T) {
 	b, _ := json.Marshal(data)
 	if !strings.Contains(string(b), `"cases":[]`) {
 		t.Fatalf("want empty cases array, got %s", b)
+	}
+}
+
+func TestContainerScanningNameFallsBackToCVEThenPackage(t *testing.T) {
+	input := `{"vulnerabilities":[
+{"severity":"Low","identifiers":[{"type":"cve","value":"CVE-1"}],"location":{"dependency":{"package":{"name":"pkg"}}}},
+{"severity":"Low","location":{"dependency":{"package":{"name":"pkg"}}}}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
+	if vs[0].(map[string]any)["name"] != "CVE-1" || vs[1].(map[string]any)["name"] != "pkg" {
+		t.Errorf("names = %v, %v", vs[0], vs[1])
 	}
 }
