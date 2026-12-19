@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
+import Markdown from '../components/Markdown.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -477,11 +478,11 @@ async function act(path: string) {
             </tr>
             <tr v-if="selectedVuln.description" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Description</td>
-              <td class="gl-py-2"><pre class="gl-m-0 gl-text-xs gl-whitespace-pre-wrap" style="font-family:inherit">{{ selectedVuln.description }}</pre></td>
+              <td class="gl-py-2"><Markdown :text="selectedVuln.description" /></td>
             </tr>
             <tr v-if="selectedVuln.solution" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Solution</td>
-              <td class="gl-py-2"><pre class="gl-m-0 gl-text-xs gl-whitespace-pre-wrap" style="font-family:inherit">{{ selectedVuln.solution }}</pre></td>
+              <td class="gl-py-2"><Markdown :text="selectedVuln.solution" /></td>
             </tr>
             <tr v-if="selectedVuln.links?.some((l) => safeUrl(l.url))">
               <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Links</td>
