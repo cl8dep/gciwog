@@ -274,7 +274,7 @@ func (s *server) getArtifact(c *gin.Context) {
 // @Failure 404 {object} Error
 // @Failure 409 {object} Error "The job is not manual or scheduled"
 // @Router  /jobs/{id}/play [post]
-func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
+func (s *server) playJob(c *gin.Context) { s.actAs(c, s.ctl.Play) }
 
 // retryJob godoc
 // @Summary Run a finished job again
@@ -285,7 +285,7 @@ func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
 // @Failure 404 {object} Error
 // @Failure 409 {object} Error "The job cannot be retried"
 // @Router  /jobs/{id}/retry [post]
-func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
+func (s *server) retryJob(c *gin.Context) { s.actAs(c, s.ctl.Retry) }
 
 // cancelJob godoc
 // @Summary Cancel a pending, scheduled or running job
@@ -420,15 +420,29 @@ func (s *server) streamTrace(c *gin.Context) {
 
 // act runs a job action, which needs write access to the job's repository.
 func (s *server) act(c *gin.Context, do func(int64) error) {
+	s.actAs(c, func(id int64, _ *forge.Author) error { return do(id) })
+}
+
+// actAs is act for actions that start a job, which then runs with the access of whoever asked: their login on
+// the forge of the pipeline, or nil when nobody signed in (local mode).
+func (s *server) actAs(c *gin.Context, do func(int64, *forge.Author) error) {
 	jid, ok := id(c)
 	if !ok {
 		return
 	}
-	if _, err := s.job(c, jid, forge.Write); err != nil {
+	j, err := s.job(c, jid, forge.Write)
+	if err != nil {
 		respond(c, err)
 		return
 	}
-	if err := do(jid); err != nil {
+	var actor *forge.Author
+	if u := auth.From(c.Request); u.Forge != "" {
+		actor = &forge.Author{Name: u.Name}
+		if u.Forge == j.Pipeline.ForgeName {
+			actor.Login = u.Login
+		}
+	}
+	if err := do(jid, actor); err != nil {
 		fail(c, http.StatusConflict, err.Error())
 		return
 	}

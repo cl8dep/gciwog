@@ -192,8 +192,9 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 			if parent.Forge == nil {
 				return errors.New("trigger:project needs a forge")
 			}
-			if !parent.Trusted() {
-				return errors.New("a pipeline from a fork that nobody approved cannot start other projects' pipelines")
+			// Same message whether the project is missing or off limits, so it does not tell who has access.
+			if err := s.readDenied(parent.ForgeName, parent.Event.Repo, parent.Event.Author, parent.Trusted(), t.Project, "start other projects' pipelines"); err != nil {
+				return err
 			}
 			child.Source = "pipeline"
 			ev, err := parent.Forge.Resolve(forge.Event{Repo: t.Project, Ref: t.Branch, Scope: parent.Event.Scope})
@@ -387,7 +388,7 @@ func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
 }
 
 // Retry runs a finished job again. Jobs skipped because of it get another chance.
-func (s *Server) Retry(id int64) error {
+func (s *Server) Retry(id int64, actor *forge.Author) error {
 	s.mu.Lock()
 	j := s.jobs[id]
 	if j == nil || j.Retried || pipeline.Active(j.State) || j.State == pipeline.Manual || j.Pipeline.Error != "" {
@@ -399,6 +400,7 @@ func (s *Server) Retry(id int64) error {
 		s.mu.Unlock()
 		return err
 	}
+	n.Actor = actor
 	changed := []change{{n, pipeline.Pending}}
 	for _, o := range j.Pipeline.Current() {
 		if o.State == pipeline.Skipped {

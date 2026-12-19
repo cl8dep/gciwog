@@ -20,7 +20,7 @@ type config struct {
 	Database     string `yaml:"database"`
 	ArtifactsDir string `yaml:"artifacts_dir"`
 	PublicURL    string `yaml:"public_url"`
-	// Admins are forge logins that see every pipeline and manage runners.
+	// Admins are forge logins that see every pipeline and manage runners, as "forge:login" or, with one forge connected, a bare login.
 	Admins []string `yaml:"admins"`
 	// ReadOnly makes the UI and API read-only for everyone, to expose a public instance.
 	ReadOnly  bool   `yaml:"read_only"`

@@ -39,9 +39,11 @@ retention:
   server_log_days: 30
 
 # Forge logins granted full admin access: see every pipeline and manage runners.
+# Write each as forge:login (github:octocat). A bare login works only when exactly one forge
+# is set up below, so a same-named user of another forge is never an admin by accident.
 # Requires sign in. At least one admin is recommended.
 admins:
-  - your-forge-login
+  - github:your-forge-login
 
 # Read-only: anyone sees pipelines, jobs and logs without signing in, and nothing can be
 # changed through the UI or API. For a public instance of open source repositories. Env: READ_ONLY.

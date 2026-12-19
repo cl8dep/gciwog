@@ -11,6 +11,7 @@ import (
 
 	"gciwog/internal/api"
 	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
 )
 
 // runForge serves one .gitlab-ci.yml for every repo and ref, and fails on ref "missing".
@@ -41,7 +42,8 @@ func TestRunPipelineAPI(t *testing.T) {
 	config := "variables:\n  ENV: {value: staging, options: [staging, production], description: Where}\njob: {script: [x]}\n"
 	e := newEnvForges(t, fakeLogin{"dev": {Login: "ana", Name: "Ana", Repos: map[string]forge.Access{
 		"acme/app": forge.Write, "acme/docs": forge.Read,
-	}}}, nil, nil, map[string]forge.Forge{"fake": runForge{config}})
+	}}}, nil, nil, map[string]forge.Forge{"fake": runForge{config}, "test": runForge{config}})
+	e.st.RegisterRepo("test", "acme", "app", "")
 	e.st.RegisterRepo("fake", "acme", "app", "")
 	e.st.RegisterRepo("fake", "acme", "docs", "")
 	e.st.RegisterRepo("fake", "other", "secret", "")
@@ -56,7 +58,7 @@ func TestRunPipelineAPI(t *testing.T) {
 
 	var repos []api.RunRepo
 	e.do(c, "GET", "/api/v1/run/repos", "", &repos)
-	if len(repos) != 1 || repos[0] != (api.RunRepo{Forge: "fake", Repo: "acme/app"}) {
+	if len(repos) != 2 || repos[0] != (api.RunRepo{Forge: "fake", Repo: "acme/app"}) || repos[1] != (api.RunRepo{Forge: "test", Repo: "acme/app"}) {
 		t.Errorf("only writable repos: %+v", repos)
 	}
 
@@ -101,5 +103,21 @@ func TestRunPipelineAPI(t *testing.T) {
 	e.do(c, "GET", fmt.Sprintf("/api/v1/pipelines/%d", ref.ID), "", &p)
 	if p.Source != "web" || p.Ref != "main" || p.Author == nil || p.Author.Name != "Ana" || !strings.Contains(p.Repo, "acme/app") {
 		t.Errorf("pipeline: source=%q ref=%q author=%+v repo=%q", p.Source, p.Ref, p.Author, p.Repo)
+	}
+
+	// Signed in through "test", the author's login counts for a run on that forge, and for no other.
+	for forgeName, want := range map[string]string{"test": "ana", "fake": ""} {
+		var ref api.PipelineRef
+		body := `{"forge":"` + forgeName + `","repo":"acme/app"}`
+		if resp := e.do(c, "POST", "/api/v1/pipelines", body, &ref); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("run on %s: %d", forgeName, resp.StatusCode)
+		}
+		e.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+			for _, q := range ps {
+				if q.ID == ref.ID && q.Event.Author.Login != want {
+					t.Errorf("run on %s: author login %q, want %q", forgeName, q.Event.Author.Login, want)
+				}
+			}
+		})
 	}
 }

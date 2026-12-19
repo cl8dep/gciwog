@@ -82,13 +82,13 @@ func TestDelayedJobStartsOnTime(t *testing.T) {
 // Use case: someone starts a delayed job before its time; the timer firing later changes nothing.
 func TestDelayedJobPlayedEarly(t *testing.T) {
 	srv, r := schedule(t, filepath.Join(t.TempDir(), "ci.db"))
-	if err := srv.Play(2); err != nil {
+	if err := srv.Play(2, nil); err != nil {
 		t.Fatal(err)
 	}
 	if s := look(srv); s.states["wait"] != "pending" || !s.runAt.IsZero() {
 		t.Fatalf("after play: %+v", s)
 	}
-	if err := srv.Play(2); err == nil {
+	if err := srv.Play(2, nil); err == nil {
 		t.Fatal("a job that is no longer scheduled cannot be played")
 	}
 	if got := r.run("success", "ok\n"); got != "wait" {
