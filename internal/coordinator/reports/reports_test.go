@@ -376,3 +376,45 @@ func TestCoberturaInnerClassesShareTheirFileLines(t *testing.T) {
 		t.Errorf("shared lines counted once, covered if any class hit them: %+v", c)
 	}
 }
+
+func TestSecretDetectionKeepsOnlySafeFields(t *testing.T) {
+	input := `{"vulnerabilities":[{"name":"Token","severity":"High","solution":"rotate FAKE-SOL-1","message":"FAKE-MSG-2",
+"links":[{"name":"FAKE-LINKNAME-3","url":"https://x.test/FAKE-LINK-4"}],
+"identifiers":[{"type":"gitleaks_rule_id","name":"FAKE-IDNAME-5","value":"rule-1","url":"https://x.test/FAKE-IDURL-6"},{"type":"cve","value":"CVE-1"}],
+"location":{"file":"a.txt","start_line":2,"dependency":{"package":{"name":"FAKE-PKG-7"},"version":"FAKE-VER-8"}}},
+{"severity":"Low","identifiers":[{"type":"cve","value":"CVE-2"}],"location":{"dependency":{"package":{"name":"FAKE-PKG-7"}}}}]}`
+	data, err := For("secret_detection").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(data)
+	for _, leak := range []string{"FAKE-"} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("output leaks %q: %s", leak, b)
+		}
+	}
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
+	if vs[1].(map[string]any)["name"] != "Secret" || !strings.Contains(string(b), "rule-1") {
+		t.Errorf("unexpected output: %s", b)
+	}
+}
+
+func TestVulnerabilityParserErrorDoesNotEchoInput(t *testing.T) {
+	_, err := For("secret_detection").Parse(strings.NewReader(`"FAKE-TOP-SECRET-9"`))
+	if err == nil || strings.Contains(err.Error(), "FAKE-TOP-SECRET-9") {
+		t.Errorf("error = %v", err)
+	}
+}
+
+func TestVulnerabilityParserToleratesBadLocationTypes(t *testing.T) {
+	input := `{"vulnerabilities":[{"name":"a","severity":"Low","location":{"file":"f","start_line":1.5,"commit":"abc"}},
+{"name":"b","severity":"Low","location":{"file":"f","start_line":"7","commit":{"sha":"abc"}}}]}`
+	data, err := For("secret_detection").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
+	if len(vs) != 2 || vs[0].(map[string]any)["line"] != nil || vs[1].(map[string]any)["commit"] != "abc" {
+		t.Errorf("unexpected: %v", vs)
+	}
+}

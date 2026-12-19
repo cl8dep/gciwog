@@ -272,12 +272,10 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		Identifiers []Identifier `json:"identifiers"`
 		Links       []Link       `json:"links"`
 		Location    struct {
-			Image     string `json:"image"`
-			File      string `json:"file"`
-			StartLine int    `json:"start_line"`
-			Commit    struct {
-				Sha string `json:"sha"`
-			} `json:"commit"`
+			Image      string          `json:"image"`
+			File       string          `json:"file"`
+			StartLine  json.RawMessage `json:"start_line"`
+			Commit     json.RawMessage `json:"commit"`
 			Dependency struct {
 				Package struct {
 					Name string `json:"name"`
@@ -327,14 +325,23 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				continue
 			}
 			x := Vulnerability{
-				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File, Line: v.Location.StartLine, Commit: v.Location.Commit.Sha,
+				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File, Line: intOrZero(v.Location.StartLine), Commit: commitSha(v.Location.Commit),
 				Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
 			}
 			secret := p.name == "secret_detection"
 			if secret {
-				x.Description = ""
+				// Anything but the name, severity and location may carry the secret.
+				x = Vulnerability{Severity: x.Severity, Name: x.Name, File: x.File, Line: x.Line, Commit: x.Commit}
+				for _, id := range v.Identifiers {
+					x.Identifiers = append(x.Identifiers, Identifier{Type: id.Type, Value: id.Value})
+				}
+				if x.Name == "" {
+					x.Name = "Secret"
+				}
+				buckets[k] = append(buckets[k], x)
+				continue
 			}
-			if x.Name == "" && !secret { // name is optional in the schema and trivy omits it
+			if x.Name == "" { // name is optional in the schema and trivy omits it
 				x.Name = truncate(firstLine(v.Description), 120)
 			}
 			for _, id := range v.Identifiers {
@@ -345,9 +352,6 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 			}
 			if x.Name == "" {
 				x.Name = firstNonEmpty(x.CVE, x.Package)
-			}
-			if x.Name == "" && secret {
-				x.Name = "Secret"
 			}
 			buckets[k] = append(buckets[k], x)
 		}
@@ -376,6 +380,25 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	return res, err
 }
 
+// intOrZero and commitSha ignore values of the wrong type so one odd finding cannot fail the report.
+func intOrZero(raw json.RawMessage) int {
+	var n int
+	if json.Unmarshal(raw, &n) != nil {
+		return 0
+	}
+	return n
+}
+
+func commitSha(raw json.RawMessage) string {
+	var c struct {
+		Sha string `json:"sha"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Sha
+}
+
 func firstLine(s string) string {
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
@@ -398,7 +421,7 @@ func expectDelim(dec *json.Decoder, want json.Delim) error {
 		return err
 	}
 	if d, ok := t.(json.Delim); !ok || d != want {
-		return fmt.Errorf("unexpected JSON token %v, want %v", t, want)
+		return fmt.Errorf("unexpected JSON structure, want %v", want)
 	}
 	return nil
 }

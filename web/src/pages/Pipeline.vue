@@ -436,7 +436,7 @@ async function act(path: string) {
                 <td role="cell" data-label="Vulnerability"><div>{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
                 <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
-                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || (v.line ? `${v.file}:${v.line}` : v.file) }}</div></td>
+                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || (v.file && v.line ? `${v.file}:${v.line}` : v.file) }}</div></td>
                 <td role="cell" data-label="Scanner"><div>{{ v.scanner }}</div></td>
               </tr>
             </tbody>
@@ -667,7 +667,7 @@ async function act(path: string) {
               <td class="gl-py-2 gl-pr-4 gl-font-bold">File</td>
               <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.line ? `${selectedVuln.file}:${selectedVuln.line}` : selectedVuln.file }}</td>
             </tr>
-            <tr v-if="selectedVuln.commit" class="gl-border-b gl-border-default">
+            <tr v-if="selectedVuln.commit && /[^0]/.test(selectedVuln.commit)" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">Commit</td>
               <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.commit }}</td>
             </tr>
