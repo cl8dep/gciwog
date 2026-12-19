@@ -583,11 +583,17 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 			}
 			j.Needs = append(j.Needs, nd)
 		}
-		projects := 0
+		projects, remote := 0, 0
 		for _, n := range j.Needs {
 			if n.Project != "" {
 				projects++
 			}
+			if n.Remote() {
+				remote++
+			}
+		}
+		if remote > maxRemoteNeeds {
+			return nil, fmt.Errorf("needs: at most %d entries on other pipelines or projects", maxRemoteNeeds)
 		}
 		if projects > maxProjectNeeds {
 			return nil, fmt.Errorf("needs: at most %d project entries", maxProjectNeeds)
@@ -1154,7 +1160,10 @@ func projectNeed(x *yaml.Node, vars map[string]string) (Need, error) {
 	return n, nil
 }
 
-const maxProjectNeeds = 5
+const (
+	maxProjectNeeds = 5
+	maxRemoteNeeds  = 50 // GitLab's limit of jobs in needs
+)
 
 var slugChars = regexp.MustCompile(`[^a-z0-9]+`)
 

@@ -309,3 +309,20 @@ use:
 		t.Fatalf("dependencies: %+v, want the push run's job %d", use, pushed[0].ID)
 	}
 }
+
+func TestNeedsRemoteCap(t *testing.T) {
+	ctx := &pipeline.Context{Vars: map[string]string{"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "CI_PIPELINE_ID": "1"}}
+	need := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString("{pipeline: " + itoa(int64(i+2)) + ", job: b},")
+		}
+		return "a: {script: [x], needs: [" + b.String() + "]}"
+	}
+	if _, err := pipeline.Parse([]byte(need(50)), ctx); err != nil {
+		t.Errorf("50 entries: %v", err)
+	}
+	if _, err := pipeline.Parse([]byte(need(51)), ctx); err == nil {
+		t.Error("51 entries accepted")
+	}
+}
