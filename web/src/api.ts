@@ -38,7 +38,7 @@ export interface JUnitCase {
 }
 export interface JUnitSuite {
   name: string; total: number; passed: number; failed: number; skipped: number; errors: number
-  duration: number; cases: JUnitCase[]
+  duration: number; cases: JUnitCase[] | null
 }
 
 export interface Vulnerability {

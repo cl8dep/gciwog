@@ -123,7 +123,7 @@ func (junitParser) Parse(r io.Reader) (any, error) {
 
 	var suites []JUnitSuite
 	for _, xs := range root.Suites {
-		s := JUnitSuite{Name: xs.Name, Duration: xs.Time}
+		s := JUnitSuite{Name: xs.Name, Duration: xs.Time, Cases: []JUnitCase{}}
 		for _, xc := range xs.Cases {
 			c := JUnitCase{Suite: xs.Name, Name: xc.Name, Classname: xc.Classname, Duration: xc.Time}
 			switch {

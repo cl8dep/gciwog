@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
 import Markdown from '../components/Markdown.vue';
 import Alert from '../components/Alert.vue';
@@ -13,9 +13,11 @@ import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
 import { active, ago, clock, label, long, stamp } from '../format.ts';
 import RepoName from '../components/RepoName.vue';
+import { leafCrumb } from '../crumb.ts';
 import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
+const router = useRouter();
 const id = route.params.id as string;
 const p = ref<PipelineDetail>();
 const failed = ref('');
@@ -66,7 +68,13 @@ const tabs = computed(() => {
 });
 
 // Drill-down: selected job in the Tests tab
-const drillJob = ref<{ id: number; name: string } | null>(null);
+const drillJob = computed(() => {
+  const job = p.value?.jobs.find((j) => String(j.id) === route.query.job);
+  return job ? { id: job.id, name: job.name } : null;
+});
+const drill = (job?: number) => router.push({ query: job ? { tab: 'tests', job } : { tab: 'tests' } });
+watchEffect(() => (leafCrumb.value = route.query.tab === 'tests' && drillJob.value ? drillJob.value.name : ''));
+onUnmounted(() => (leafCrumb.value = ''));
 const drillSuites = computed(() =>
   drillJob.value ? (junitReports.value?.[String(drillJob.value.id)] ?? []) : null
 );
@@ -79,7 +87,7 @@ const drillSummary = computed(() => {
   }
   return s;
 });
-const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases) ?? []);
+const drillCases = computed(() => drillSuites.value?.flatMap((s) => s.cases ?? []) ?? []);
 
 // Details modal for a single test case
 const selectedCase = ref<JUnitCase | null>(null);
@@ -222,7 +230,7 @@ async function act(path: string) {
           <template v-else-if="drillJob && drillSummary">
             <!-- Drill-down: test cases for a specific job -->
             <div class="gl-flex gl-items-center gl-gap-3 gl-mb-4">
-              <button type="button" class="btn gl-button btn-default btn-sm btn-icon" @click="drillJob = null">
+              <button type="button" class="btn gl-button btn-default btn-sm btn-icon" @click="drill()">
                 <Icon name="arrow-left" cls="s16 gl-fill-current gl-button-icon" />
               </button>
               <h2 class="gl-m-0 gl-text-lg gl-font-bold">{{ drillJob.name }}</h2>
@@ -243,7 +251,8 @@ async function act(path: string) {
             </div>
             <!-- Tests table: Suite | Name | Status | Execution time | Details -->
             <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Tests</h2>
-            <table class="gl-w-full gl-text-sm" style="border-collapse:collapse">
+            <p v-if="!drillCases.length" class="gl-text-subtle gl-text-sm">This job reported no test cases.</p>
+            <table v-else class="gl-w-full gl-text-sm" style="border-collapse:collapse">
               <thead>
                 <tr class="gl-border-b gl-border-default">
                   <th class="gl-py-2 gl-pr-4 gl-text-left gl-font-bold" style="width:30%">Suite</th>
@@ -303,7 +312,7 @@ async function act(path: string) {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="r in junitByJob" :key="r.job.id" class="gl-border-b gl-border-subtle gl-cursor-pointer hover:gl-bg-subtle" @click="drillJob = { id: r.job.id, name: r.job.name }">
+                <tr v-for="r in junitByJob" :key="r.job.id" class="gl-border-b gl-border-subtle gl-cursor-pointer hover:gl-bg-subtle" @click="drill(r.job.id)">
                   <td class="gl-py-2 gl-pr-4 gl-link">{{ r.job.name }}</td>
                   <td class="gl-py-2 gl-pr-4 gl-text-right gl-text-subtle gl-whitespace-nowrap">{{ long(Math.round(r.duration)) }}</td>
                   <td class="gl-py-2 gl-pr-4 gl-text-right" :class="r.failed ? 'gl-text-red-500 gl-font-bold' : 'gl-text-subtle'">{{ r.failed }}</td>
