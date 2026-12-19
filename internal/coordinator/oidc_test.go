@@ -177,3 +177,25 @@ func TestIDTokensNeedSecretKey(t *testing.T) {
 		t.Errorf("discovery without a key: %s", resp.Status)
 	}
 }
+
+// Use case: a trust policy keyed on user_login. A display name, as a pipeline run from the UI
+// carries, can be changed by its owner, so it does not become user_login.
+func TestIDTokensUserLoginNeedsAnAccount(t *testing.T) {
+	cfg := "deploy: {id_tokens: {T: {aud: x}}, script: [x]}\n"
+	f := &fakeForge{config: cfg, event: &forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc", Author: &forge.Author{Name: "release-bot"}}}
+	srv, ts, _, _ := newKeyedServer(t, f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	j := r.take()
+	if j == nil {
+		t.Fatal("no job")
+	}
+	c := verify(t, ts.URL, payloadVars(j)["T"].values[0])
+	if _, ok := c["user_login"]; ok {
+		t.Errorf("user_login from a display name: %v", c["user_login"])
+	}
+	if _, ok := c["user_id"]; ok {
+		t.Errorf("user_id without an account: %v", c["user_id"])
+	}
+}

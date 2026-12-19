@@ -122,8 +122,13 @@ func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner) ([]map[string]any, 
 		"ci_config_ref_uri": host + "/" + ev.Repo + "//" + ConfigPath + "@" + refPath,
 		"ci_config_sha":     ev.Sha,
 	}
-	if ev.Author != nil {
-		base["user_login"], base["user_id"] = ev.Author.Name, ev.Author.ID
+	// Only a forge account's login can go in a trust policy: a pipeline run from the UI has the
+	// person's display name and no ID, and Bitbucket gives display names, which anyone can change.
+	if a := ev.Author; a != nil && a.ID != "" {
+		base["user_id"] = a.ID
+		if p.ForgeName != "bitbucket" {
+			base["user_login"] = a.Name
+		}
 	}
 	if j.Spec.Environment != "" {
 		base["environment"], base["environment_protected"] = j.Spec.Environment, "false"
