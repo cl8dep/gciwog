@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"time"
 
 	"gciwog/internal/pipeline"
@@ -44,7 +45,8 @@ type Pipeline struct {
 	Tag          bool          `json:"tag"`
 	Sha          string        `json:"sha"`
 	CommitURL    string        `json:"commit_url,omitempty"`
-	Author       *Author       `json:"author,omitempty"` // Who triggered the pipeline
+	RepoURL      string        `json:"repo_url,omitempty"` // the repository on its forge, when the forge has a URL
+	Author       *Author       `json:"author,omitempty"`   // Who triggered the pipeline
 	Source       string        `json:"source"`
 	Forge        string        `json:"forge,omitempty"`
 	Error        string        `json:"error,omitempty"` // Why the pipeline could not be created
@@ -174,7 +176,7 @@ func took(start, end time.Time) float64 {
 }
 
 // toPipeline summarizes p. Its stages leave out their jobs.
-func toPipeline(p *pipeline.Pipeline) Pipeline {
+func (s *server) toPipeline(p *pipeline.Pipeline) Pipeline {
 	start, end := p.Span()
 	out := Pipeline{
 		ID: p.ID, Title: title(p), Status: p.Status(), Repo: p.Event.Repo, Ref: p.Event.Ref, Tag: p.Event.Tag,
@@ -182,6 +184,9 @@ func toPipeline(p *pipeline.Pipeline) Pipeline {
 		Error: p.Error, Created: p.Created, Finished: timePtr(end), Duration: took(start, end), JobCount: len(p.Jobs),
 		Fork: p.Event.Fork, Approval: p.Approval,
 		Stages: []Stage{},
+	}
+	if base := s.forgeURLs[p.ForgeName]; base != "" {
+		out.RepoURL = strings.TrimSuffix(base, "/") + "/" + p.Event.Repo
 	}
 	if a := p.Event.Author; a != nil {
 		out.Author = &Author{ID: a.ID, Name: a.Name, Avatar: a.Avatar}
