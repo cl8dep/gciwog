@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { HttpError, get, post, type JobDetail, type Trace } from '../api.ts';
@@ -195,6 +195,17 @@ onUnmounted(() => {
   es = null;
 });
 
+// Below GitLab's 992px panel breakpoint the details sidebar is a drawer over the log, hidden until opened.
+const narrow = ref(false);
+const detailsOpen = ref(false);
+const panelObserver = new ResizeObserver(([e]) => (narrow.value = e.contentRect.width < 992));
+onMounted(() => {
+  const panel = document.querySelector('main.content');
+  if (panel) panelObserver.observe(panel);
+});
+onUnmounted(() => panelObserver.disconnect());
+watch(() => route.params.id, () => (detailsOpen.value = false));
+
 // Watch job status: open SSE when active, close when done.
 watch(() => j.value?.status, (status) => {
   if (status && active(status)) {
@@ -369,6 +380,17 @@ const logState = computed(() => {
           >
             <span class="gl-button-text">Retry</span>
           </button>
+          <button
+            v-if="narrow"
+            type="button"
+            class="btn gl-button btn-default btn-md btn-icon"
+            :aria-label="detailsOpen ? 'Hide job details' : 'Show job details'"
+            :title="detailsOpen ? 'Hide job details' : 'Show job details'"
+            :aria-expanded="detailsOpen"
+            @click="detailsOpen = !detailsOpen"
+          >
+            <Icon name="sidebar-right" cls="s16 gl-fill-current gl-button-icon" />
+          </button>
         </div>
       </div>
       <div class="gl-w-full gl-text-subtle">
@@ -381,7 +403,7 @@ const logState = computed(() => {
       </div>
     </header>
     <div class="gl-base-layout-content">
-      <div class="gl-detail-layout-container gl-detail-layout-container-has-sidebar">
+      <div :class="['gl-detail-layout-container gl-detail-layout-container-has-sidebar gl-detail-layout-container-collapsible', { 'gl-detail-layout-sidebar-collapsed': narrow && !detailsOpen }]">
         <div class="gl-detail-layout-content">
           <Alert v-if="failed" variant="danger">{{ failed }}</Alert>
           <Alert v-if="j.retried" variant="warning">
@@ -504,6 +526,11 @@ const logState = computed(() => {
         </div>
         <aside class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">
           <div class="build-sidebar">
+            <div v-if="narrow" class="gl-flex gl-justify-end">
+              <button type="button" class="btn gl-button btn-default-tertiary btn-sm btn-icon" aria-label="Hide job details" title="Hide job details" @click="detailsOpen = false">
+                <Icon name="close" cls="s16 gl-fill-current gl-button-icon" />
+              </button>
+            </div>
             <div>
               <p v-for="[title, value] in [
                   ['Duration', j.started ? long(j.duration) : ''],
