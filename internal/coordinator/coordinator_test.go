@@ -117,9 +117,10 @@ type takenJob struct {
 	Token   string                `json:"token"`
 	JobInfo struct{ Name string } `json:"job_info"`
 	GitInfo struct {
-		RepoURL  string   `json:"repo_url"`
-		RefType  string   `json:"ref_type"`
-		Refspecs []string `json:"refspecs"`
+		RepoURL          string   `json:"repo_url"`
+		RefType          string   `json:"ref_type"`
+		Refspecs         []string `json:"refspecs"`
+		RepoObjectFormat string   `json:"repo_object_format"`
 	} `json:"git_info"`
 	Variables []struct {
 		Key, Value          string
@@ -1082,6 +1083,23 @@ func waitJob(t *testing.T, srv *coordinator.Server, id int64, state string) stri
 	}
 	t.Fatalf("job %d never became %s", id, state)
 	return ""
+}
+
+func TestRepoObjectFormat(t *testing.T) {
+	for sha, want := range map[string]string{strings.Repeat("a", 40): "sha1", strings.Repeat("b", 64): "sha256"} {
+		f := &fakeForge{config: "build:\n  script: [x]\n", event: &forge.Event{Repo: "acme/app", Ref: "main", Sha: sha}}
+		srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+		r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+		r.do("POST", "/hooks/fake", "", nil, nil)
+		waitReady(t, srv, 1)
+		j := r.take()
+		if j == nil {
+			t.Fatalf("sha of %d chars: no job", len(sha))
+		}
+		if j.GitInfo.RepoObjectFormat != want {
+			t.Errorf("sha of %d chars: repo_object_format %q, want %q", len(sha), j.GitInfo.RepoObjectFormat, want)
+		}
+	}
 }
 
 func TestTagPipelinesAndReleases(t *testing.T) {
