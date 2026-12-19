@@ -219,3 +219,30 @@ b: {script: [x], id_tokens: {AWS: {aud: [sts.amazonaws.com, vault]}}}
 		t.Errorf("a job's id_tokens replace default's: %v", got)
 	}
 }
+
+func TestCoverageReportMapForm(t *testing.T) {
+	for _, format := range []string{"cobertura", "jacoco"} {
+		jobs, err := Parse([]byte("t:\n  script: [x]\n  artifacts:\n    reports:\n      coverage_report:\n        coverage_format: "+format+"\n        path: cov/*.xml\n"), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		a := jobs[0].Spec.Artifacts[0]
+		if a["artifact_type"] != format || a["artifact_format"] != "gzip" || a["name"] != "coverage_report" || a["paths"].([]string)[0] != "cov/*.xml" {
+			t.Fatalf("%s: wrong artifact %v", format, a)
+		}
+	}
+}
+
+func TestCoverageReportRejectsInvalid(t *testing.T) {
+	for in, want := range map[string]string{
+		"coverage_format: lcov\n        path: a.xml": "coverage_format must be cobertura or jacoco",
+		"path: a.xml":             "coverage_format must be cobertura or jacoco",
+		"coverage_format: jacoco": "path is required",
+		"coverage_format: jacoco\n        path: a\n        x: 1": "x is not supported",
+	} {
+		_, err := Parse([]byte("cov-job:\n  script: [x]\n  artifacts:\n    reports:\n      coverage_report:\n        "+in+"\n"), nil)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "cov-job") {
+			t.Errorf("%q:\n got %v\nwant %q naming the job", in, err, want)
+		}
+	}
+}

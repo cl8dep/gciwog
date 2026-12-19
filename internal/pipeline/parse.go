@@ -961,7 +961,7 @@ func filesKey(k map[string]any, vars map[string]string, ctx *Context) (string, e
 
 // reportFormats are the upload formats GitLab uses per report type; others are raw.
 var reportFormats = map[string]string{
-	"junit": "gzip", "dotenv": "gzip", "metrics": "gzip", "cobertura": "gzip", "cyclonedx": "gzip", "annotations": "gzip",
+	"junit": "gzip", "dotenv": "gzip", "metrics": "gzip", "cobertura": "gzip", "jacoco": "gzip", "cyclonedx": "gzip", "annotations": "gzip",
 }
 
 // artifactsSpec turns artifacts: into the runner's list: one zip archive for paths, one upload per report.
@@ -1004,19 +1004,46 @@ func artifactsSpec(m map[string]any) ([]map[string]any, error) {
 	}
 	slices.Sort(types)
 	for _, t := range types {
-		p, err := strList(reports[t])
+		artifactType := t
+		var p []string
+		var err error
+		if t == "coverage_report" {
+			artifactType, p, err = coverageReport(reports[t])
+		} else {
+			p, err = strList(reports[t])
+		}
 		if err != nil {
 			return nil, fmt.Errorf("reports:%s: %w", t, err)
 		}
-		format := reportFormats[t]
+		format := reportFormats[artifactType]
 		if format == "" {
 			format = "raw"
 		}
 		out = append(out, map[string]any{
-			"name": t, "paths": p, "when": "always", "artifact_type": t, "artifact_format": format, "expire_in": expire,
+			"name": t, "paths": p, "when": "always", "artifact_type": artifactType, "artifact_format": format, "expire_in": expire,
 		})
 	}
 	return out, nil
+}
+
+// coverageReport reads the coverage_report map; like GitLab, the runner gets the coverage format as the artifact type.
+func coverageReport(v any) (string, []string, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return "", nil, fmt.Errorf("expected a map with coverage_format and path")
+	}
+	if err := onlyKeys(m, "coverage_format", "path"); err != nil {
+		return "", nil, err
+	}
+	format, _ := m["coverage_format"].(string)
+	if format != "cobertura" && format != "jacoco" {
+		return "", nil, fmt.Errorf("coverage_format must be cobertura or jacoco")
+	}
+	paths, err := strList(m["path"])
+	if err != nil || len(paths) == 0 {
+		return "", nil, fmt.Errorf("path is required: a string or a list of strings")
+	}
+	return format, paths, nil
 }
 
 func need(x *yaml.Node) (Need, error) {
