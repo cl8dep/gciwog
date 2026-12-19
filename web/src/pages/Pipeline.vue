@@ -514,7 +514,7 @@ async function act(path: string) {
               <tbody role="rowgroup">
                 <tr v-for="r in licenses.summary" :key="r.license" role="row">
                   <td role="cell" data-label="License"><div>
-                    <button type="button" class="btn btn-link gl-p-0 gl-text-left" :aria-pressed="licenseFilter === r.license" :class="{ 'gl-font-bold': licenseFilter === r.license }" @click="licenseFilter = licenseFilter === r.license ? '' : r.license">{{ licenseLabel(r.license) }}</button>
+                    <button type="button" class="gl-link gl-bg-transparent gl-border-0 gl-p-0 gl-text-left" :aria-pressed="licenseFilter === r.license" :class="{ 'gl-font-bold': licenseFilter === r.license }" @click="licenseFilter = licenseFilter === r.license ? '' : r.license">{{ licenseLabel(r.license) }}</button>
                   </div></td>
                   <td role="cell" data-label="Components"><div>{{ r.count }}</div></td>
                 </tr>
@@ -524,7 +524,7 @@ async function act(path: string) {
             <p class="gl-mb-3 gl-text-subtle">
               Showing {{ licenseRows.length }} of {{ licenseFilter ? licenses.summary.find((r) => r.license === licenseFilter)?.count : licenses.total }}
               <template v-if="licenses.truncated && licenseFilter"> components, the filter applies to the first {{ licenses.components.length }} listed</template>
-              <button v-if="licenseFilter" type="button" class="btn btn-link gl-p-0 gl-ml-2" @click="licenseFilter = ''">Clear filter</button>
+              <button v-if="licenseFilter" type="button" class="gl-link gl-bg-transparent gl-border-0 gl-p-0 gl-ml-2" @click="licenseFilter = ''">Clear filter</button>
             </p>
             <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
               <thead role="rowgroup"><tr role="row">
