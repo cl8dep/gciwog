@@ -62,3 +62,9 @@ export function long(sec: number): string {
 export const label = (status: string) => (status === 'success' ? 'Passed' : status[0].toUpperCase() + status.slice(1));
 export const short = (sha: string) => sha.slice(0, 8);
 export const words = (s: string) => s.replaceAll('_', ' ');
+
+// The message comes from a YAML file that can be a fork's: only its display is capped.
+export function clip(s: string, max = 500): string {
+  const chars = Array.from(s);
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : s;
+}

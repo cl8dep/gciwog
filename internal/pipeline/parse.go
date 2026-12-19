@@ -41,10 +41,10 @@ func (l *lines) UnmarshalYAML(n *yaml.Node) error {
 var (
 	topKeys = []string{"stages", "variables", "workflow", "default", "image", "services", "cache", "before_script", "after_script"}
 	jobKeys = []string{"stage", "image", "services", "before_script", "script", "after_script", "variables", "tags",
-		"rules", "only", "except", "when", "start_in", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
+		"rules", "only", "except", "when", "start_in", "manual_confirmation", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
 		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group", "id_tokens"}
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
-	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "allow_failure", "needs",
+	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "manual_confirmation", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
 	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "retry", "interruptible", "id_tokens"}
 )
@@ -257,6 +257,21 @@ type ciJob struct {
 	Interruptible bool           `yaml:"interruptible"`
 	Release       any            `yaml:"release"`
 	ResourceGroup string         `yaml:"resource_group"`
+}
+
+// manualConfirmation reads the job's manual_confirmation message. It is kept literal: GitLab does not say it is expanded.
+func manualConfirmation(n *yaml.Node) (string, error) {
+	v := mapGet(n, "manual_confirmation")
+	if v == nil {
+		return "", nil
+	}
+	for v.Kind == yaml.AliasNode {
+		v = v.Alias
+	}
+	if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
+		return "", fmt.Errorf("line %d: manual_confirmation must be a string", v.Line)
+	}
+	return v.Value, nil
 }
 
 // autoCancel reads workflow:auto_cancel (or a workflow rule's) over what ac already holds.
@@ -482,6 +497,10 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 	if bad := unsupported(n, keys); len(bad) > 0 {
 		return nil, supportedErr("", bad, keys)
 	}
+	confirm, err := manualConfirmation(n)
+	if err != nil {
+		return nil, err
+	}
 	var c ciJob
 	if err := n.Decode(&c); err != nil {
 		return nil, err
@@ -554,6 +573,9 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 		return nil, fmt.Errorf("artifacts: %w", err)
 	}
 	j.Spec.Interruptible = c.Interruptible
+	if when == Manual { // GitLab ignores the message on any other job
+		j.Spec.ManualConfirmation = confirm
+	}
 	j.Spec.ResourceGroup = c.ResourceGroup
 	if c.Timeout != "" {
 		if j.Spec.Timeout, err = Seconds(c.Timeout); err != nil {

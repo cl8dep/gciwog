@@ -40,12 +40,12 @@ watch(pending, async (p) => {
               </button>
             </header>
             <div class="modal-body">
-              <p :class="pending.warning ? 'gl-mb-5' : 'gl-mb-0'">{{ pending.body }}</p>
+              <p :class="pending.warning ? 'gl-mb-5' : 'gl-mb-0'" style="white-space:pre-line">{{ pending.body }}</p>
               <Alert v-if="pending.warning" variant="warning" class="!gl-mb-0">{{ pending.warning }}</Alert>
             </div>
             <footer class="modal-footer">
               <button ref="cancelBtn" type="button" class="btn gl-button btn-default btn-md" @click="close(false)"><span class="gl-button-text">Cancel</span></button>
-              <button type="button" class="btn gl-button btn-danger btn-md" @click="close(true)"><span class="gl-button-text">{{ pending.primaryText }}</span></button>
+              <button type="button" class="btn gl-button btn-md" :class="pending.variant === 'confirm' ? 'btn-confirm' : 'btn-danger'" @click="close(true)"><span class="gl-button-text">{{ pending.primaryText }}</span></button>
             </footer>
           </div>
         </div>

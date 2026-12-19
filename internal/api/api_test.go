@@ -519,3 +519,46 @@ func TestPipelineListsArtifactsOfCurrentJobs(t *testing.T) {
 		t.Errorf("report second: %+v", a)
 	}
 }
+
+func TestManualConfirmationInJobJSON(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("o/r", "main", false, twoStages+"ship: {stage: test, script: [x], when: manual, manual_confirmation: \"Ship it?\"}\n")
+	var ship *pipeline.Job
+	for _, j := range p.Jobs {
+		if j.Name == "ship" {
+			ship = j
+		}
+	}
+	var detail api.JobDetail
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d", ship.ID), "", &detail)
+	if detail.ManualConfirmation != "Ship it?" {
+		t.Errorf("job page: %+v", detail.Job)
+	}
+	var list []api.JobListItem
+	e.do(nil, "GET", "/api/v1/jobs?scope=all", "", &list)
+	found := ""
+	for _, j := range list {
+		if j.Name == "ship" {
+			found = j.ManualConfirmation
+		}
+		if j.Name != "ship" && j.ManualConfirmation != "" {
+			t.Errorf("%s must not carry a message", j.Name)
+		}
+	}
+	if found != "Ship it?" {
+		t.Errorf("jobs list: %q", found)
+	}
+	var pd api.PipelineDetail
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/pipelines/%d", p.ID), "", &pd)
+	found = ""
+	for _, s := range pd.Stages {
+		for _, j := range s.Jobs {
+			if j.Name == "ship" {
+				found = j.ManualConfirmation
+			}
+		}
+	}
+	if found != "Ship it?" {
+		t.Errorf("pipeline graph: %q", found)
+	}
+}
