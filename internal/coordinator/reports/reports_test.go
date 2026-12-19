@@ -73,7 +73,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform"} {
+	for _, name := range []string{"junit", "terraform", "dependency_scanning"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
@@ -101,5 +101,32 @@ func TestTerraformParser(t *testing.T) {
 	}
 	if m["format_version"] != "1.2" {
 		t.Errorf("format_version: %v", m["format_version"])
+	}
+}
+
+func TestDependencyScanningParser(t *testing.T) {
+	input := `{"vulnerabilities":[
+	  {"name":"Bad regex","severity":"High","location":{"file":"package-lock.json","dependency":{"package":{"name":"lodash"},"version":"4.17.0"}},
+	   "identifiers":[{"type":"gemnasium","name":"Gemnasium-1","value":"1"},{"type":"cve","name":"CVE-2021-1","value":"CVE-2021-1","url":"https://cve.example/1"}]},
+	  {"severity":"Low","location":{"dependency":{"package":{"name":"x"},"version":"1"}},"identifiers":[{"type":"gemnasium","name":"G-2","url":"javascript:alert(1)"}]}]}`
+	data, err := For("dependency_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.([]Vulnerability)
+	if len(vs) != 2 {
+		t.Fatalf("want 2, got %d", len(vs))
+	}
+	if v := vs[0]; v.Severity != "High" || v.Package != "lodash" || v.Version != "4.17.0" || v.CVE != "CVE-2021-1" || v.URL != "https://cve.example/1" {
+		t.Errorf("vuln 0: %+v", v)
+	}
+	if vs[1].CVE != "G-2" {
+		t.Errorf("vuln 1 falls back to the first identifier: %+v", vs[1])
+	}
+	if vs[1].URL != "" {
+		t.Errorf("non-web URL must be dropped: %q", vs[1].URL)
+	}
+	if _, err := For("dependency_scanning").Parse(strings.NewReader("{")); err == nil {
+		t.Error("invalid JSON should fail")
 	}
 }

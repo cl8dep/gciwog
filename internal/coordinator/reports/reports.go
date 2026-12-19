@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"strings"
 )
 
 // Parser parses a report artifact and returns a JSON-serializable value.
@@ -23,6 +24,8 @@ func For(artifactType string) Parser {
 		return junitParser{}
 	case "terraform":
 		return terraformParser{}
+	case "dependency_scanning":
+		return dependencyScanningParser{}
 	default:
 		return nil
 	}
@@ -174,6 +177,75 @@ func (terraformParser) Parse(r io.Reader) (any, error) {
 	var out map[string]any
 	if err := json.NewDecoder(r).Decode(&out); err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// --- Dependency scanning ---
+
+type dependencyScanningParser struct{}
+
+func (dependencyScanningParser) Name() string { return "dependency_scanning" }
+
+type Vulnerability struct {
+	Severity string `json:"severity"`
+	Package  string `json:"package"`
+	Version  string `json:"version"`
+	// CVE is the first CVE identifier, or the first identifier of any type when there is none.
+	CVE  string `json:"cve,omitempty"`
+	URL  string `json:"url,omitempty"`
+	Name string `json:"name,omitempty"`
+	File string `json:"file,omitempty"`
+}
+
+func (dependencyScanningParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Vulnerabilities []struct {
+			Name     string `json:"name"`
+			Severity string `json:"severity"`
+			Location struct {
+				File       string `json:"file"`
+				Dependency struct {
+					Package struct {
+						Name string `json:"name"`
+					} `json:"package"`
+					Version string `json:"version"`
+				} `json:"dependency"`
+			} `json:"location"`
+			Identifiers []struct {
+				Type  string `json:"type"`
+				Name  string `json:"name"`
+				Value string `json:"value"`
+				URL   string `json:"url"`
+			} `json:"identifiers"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return nil, err
+	}
+	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
+	for _, v := range doc.Vulnerabilities {
+		o := Vulnerability{
+			Severity: v.Severity, Name: v.Name, File: v.Location.File,
+			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+		}
+		for i, id := range v.Identifiers {
+			if i == 0 || id.Type == "cve" {
+				o.CVE, o.URL = firstNonEmpty(id.Name, id.Value), id.URL
+			}
+			if id.Type == "cve" {
+				break
+			}
+		}
+		// The URL comes from the report and ends up in a link, so only web links are kept.
+		if !strings.HasPrefix(o.URL, "https://") && !strings.HasPrefix(o.URL, "http://") {
+			o.URL = ""
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }

@@ -41,6 +41,10 @@ export interface JUnitSuite {
   duration: number; cases: JUnitCase[]
 }
 
+export interface Vulnerability {
+  severity: string; package: string; version: string; cve?: string; url?: string; name?: string; file?: string
+}
+
 export interface Delivery {
   id: number;
   received_at: string;

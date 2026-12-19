@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { HttpError, get, post, type JobDetail, type Trace } from '../api.ts';
+import { HttpError, get, post, type JobDetail, type Trace, type Vulnerability } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -351,6 +351,19 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
+const vulns = ref<Vulnerability[]>([]);
+watch(() => j.value?.artifacts.some((a) => a.type === 'dependency_scanning'), async (has) => {
+  if (!has) return;
+  try {
+    vulns.value = await get<Vulnerability[]>(`/jobs/${id}/report/dependency_scanning`);
+  } catch {
+    // the report is still being parsed or could not be parsed
+  }
+}, { immediate: true });
+const severityBadge: Record<string, string> = {
+  critical: 'badge-danger', high: 'badge-danger', medium: 'badge-warning', low: 'badge-info',
+};
+
 const logState = computed(() => {
   const s = j.value!.status;
   if (j.value!.log_expired) return 'The log has expired';
@@ -573,6 +586,23 @@ const logState = computed(() => {
                   <a :href="`/api/v1/jobs/${j.id}/artifacts/${a.type}`" class="gl-link">{{ a.filename }}</a> <span class="gl-text-subtle">{{ words(a.type) }} report</span>
                 </li>
               </ul>
+            </div>
+            <div v-if="vulns.length" class="gl-detail-layout-sidebar-item">
+              <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Dependency scanning</h2>
+              <table role="table" class="table b-table gl-table gl-mt-3 gl-mb-0">
+                <thead role="rowgroup"><tr role="row">
+                  <th role="columnheader"><div>Severity</div></th>
+                  <th role="columnheader"><div>Package</div></th>
+                  <th role="columnheader"><div>CVE</div></th>
+                </tr></thead>
+                <tbody role="rowgroup">
+                  <tr v-for="(v, i) in vulns" :key="i" role="row">
+                    <td role="cell"><div><span :class="['gl-badge badge badge-pill', severityBadge[v.severity.toLowerCase()] ?? 'badge-neutral']"><span class="gl-badge-content">{{ v.severity }}</span></span></div></td>
+                    <td role="cell"><div class="gl-break-all">{{ v.package }} <span class="gl-text-subtle">{{ v.version }}</span></div></td>
+                    <td role="cell"><div class="gl-break-all"><a v-if="v.url" :href="v.url" target="_blank" rel="noopener" class="gl-link">{{ v.cve }}</a><template v-else>{{ v.cve }}</template></div></td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">
