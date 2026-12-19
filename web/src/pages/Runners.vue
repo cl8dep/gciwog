@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { HttpError, del, get, type Runner } from '../api.ts';
 import Alert from '../components/Alert.vue';
+import { confirmAction } from '../confirm.ts';
 import Empty from '../components/Empty.vue';
 import Heading from '../components/Heading.vue';
 import Icon from '../components/Icon.vue';
@@ -31,7 +32,16 @@ useEvents('runner', (data) => {
 });
 
 async function remove(r: Runner) {
-  if (!confirm(`Delete runner #${r.id} ${r.name}? It stops taking jobs right away.`)) return;
+  const jobs = r.running_jobs ?? [];
+  const ok = await confirmAction({
+    title: `Delete runner #${r.id} ${r.name}?`,
+    body: 'It stops taking jobs right away. Unregister it on the runner machine afterwards.',
+    warning: jobs.length
+      ? `It is running ${jobs.length === 1 ? 'job' : 'jobs'} ${jobs.map((id) => `#${id}`).join(', ')}. ${jobs.length === 1 ? 'It keeps' : 'They keep'} running to the end, but no new job starts on this runner.`
+      : undefined,
+    primaryText: 'Delete runner',
+  });
+  if (!ok) return;
   failed.value = '';
   try {
     await del(`/runners/${r.id}`);

@@ -4,6 +4,7 @@ import { computed, reactive, ref, watch, watchEffect } from 'vue';
 import { useRoute } from 'vue-router';
 import { get, session, type User } from './api.ts';
 import Avatar from './components/Avatar.vue';
+import ConfirmModal from './components/ConfirmModal.vue';
 import Icon from './components/Icon.vue';
 
 const route = useRoute();
@@ -158,4 +159,5 @@ watch(() => route.fullPath, () => (sidebarOpen.value = false));
       </div>
     </div>
   </template>
+  <ConfirmModal />
 </template>

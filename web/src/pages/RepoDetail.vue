@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { get, post, put, del, type ScopeVar, type ScopeSecret, type Environment } from '../api.ts';
+import { confirmAction } from '../confirm.ts';
 import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
 import Icon from '../components/Icon.vue';
@@ -124,7 +125,8 @@ function openEdit(r: Row) {
 }
 
 async function remove(r: Row) {
-  if (!confirm(`Delete this ${r.type === 'var' ? 'variable' : 'secret'}?`)) return;
+  const label = r.type === 'var' ? 'variable' : 'secret';
+  if (!(await confirmAction({ title: `Delete ${label} ${r.data.key}?`, body: 'Jobs that start from now on will not get it.', primaryText: `Delete ${label}` }))) return;
   try {
     if (r.type === 'var') await del(`/vars/${r.data.id}`);
     else await del(`/secrets/${r.data.id}`);
@@ -177,7 +179,7 @@ async function saveEnv() {
 }
 
 async function removeEnv(e: Environment) {
-  if (!confirm(`Delete environment ${e.name}?`)) return;
+  if (!(await confirmAction({ title: `Delete environment ${e.name}?`, body: 'This cannot be undone.', primaryText: 'Delete environment' }))) return;
   envError.value = '';
   try { await del(`/environments/${e.id}`); await loadEnvs(); }
   catch (err: any) { envError.value = err.message ?? 'Delete failed'; }

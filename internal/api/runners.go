@@ -40,9 +40,16 @@ func (s *server) listRunners(c *gin.Context) {
 		respond(c, err)
 		return
 	}
+	running, err := s.store.RunningJobs()
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	out := []Runner{}
 	for _, r := range rs {
-		out = append(out, toRunner(r))
+		ru := toRunner(r)
+		ru.RunningJobs = orEmpty(running[r.ID])
+		out = append(out, ru)
 	}
 	c.JSON(http.StatusOK, out)
 }

@@ -130,6 +130,7 @@ type Runner struct {
 	Platform    string     `json:"platform,omitempty"`
 	Executor    string     `json:"executor,omitempty"`
 	IP          string     `json:"ip,omitempty"`
+	RunningJobs []int64    `json:"running_jobs"` // Jobs it is running now
 }
 
 type Trace struct {
@@ -213,7 +214,7 @@ func toJob(j *pipeline.Job, down map[int64]*pipeline.Pipeline) Job {
 }
 
 func toRunner(r *store.Runner) Runner {
-	return Runner{ID: r.ID, Name: r.Name, Tags: orEmpty(r.Tags), RunUntagged: r.RunUntagged, Contacted: timePtr(r.Contacted),
+	return Runner{ID: r.ID, Name: r.Name, Tags: orEmpty(r.Tags), RunUntagged: r.RunUntagged, Contacted: timePtr(r.Contacted), RunningJobs: []int64{},
 		Online:  !r.Contacted.IsZero() && time.Since(r.Contacted) < time.Minute,
 		Version: r.Version, Platform: r.Platform, Executor: r.Executor, IP: r.IP}
 }

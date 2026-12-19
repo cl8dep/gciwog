@@ -224,7 +224,25 @@ func (s *Server) jobByToken(c *gin.Context) *pipeline.Job {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil
 	}
+	s.jobContact(j.RunnerID)
 	return j
+}
+
+// jobContact records a contact from the runner of a job sending its log or state: a runner with
+// all its slots busy stops polling for jobs, and must not show as offline while it works.
+func (s *Server) jobContact(runnerID int64) {
+	s.runnersMu.Lock()
+	defer s.runnersMu.Unlock()
+	now := time.Now()
+	if runnerID == 0 || now.Sub(s.contactSaved[runnerID]) <= contactEvery {
+		return
+	}
+	s.contactSaved[runnerID] = now
+	if err := s.store.TouchRunner(runnerID, now); err != nil {
+		slog.Info(fmt.Sprintf("runner %d: saving contact: %v", runnerID, err))
+		return
+	}
+	s.bus.publish("runner", runnerEvent{ID: runnerID, LastContact: now.UTC().Format(time.RFC3339)})
 }
 
 const (
@@ -240,14 +258,8 @@ type runnerRequest struct {
 	} `json:"info"`
 }
 
-// runnerTTL is how long a runner read from the store is trusted, so a runner created or
-// deleted by another process (gciwog runner) takes effect within it.
-const runnerTTL = time.Minute
-
-type cachedRunner struct {
-	*store.Runner
-	loaded, saved time.Time // when it was read from the store, and when its contact was last saved
-}
+// contactEvery is how often a polling runner's contact is saved to the store.
+const contactEvery = 30 * time.Second
 
 // runner authenticates a runner request and records the contact. Call it without the lock: it may
 // read the store, and requests with made-up tokens must not hold up the coordinator.
@@ -258,39 +270,24 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return nil, nil
 	}
-	s.runnersMu.Lock()
-	c, ok := s.runners[req.Token]
-	s.runnersMu.Unlock()
-	if !ok || time.Since(c.loaded) > runnerTTL {
-		rn, err := s.store.RunnerByToken(req.Token)
-		if err != nil {
-			slog.Error(fmt.Sprintf("looking up a runner: %v", err))
-			http.Error(w, "storage error", http.StatusInternalServerError)
-			return nil, nil
-		}
-		s.runnersMu.Lock()
-		if rn == nil {
-			delete(s.runners, req.Token)
-		} else {
-			saved := rn.Contacted
-			if ok && c.Contacted.After(rn.Contacted) {
-				rn.Contacted = c.Contacted // saved at most every runnerTTL/2, so memory can be newer
-			}
-			s.runners[req.Token] = cachedRunner{rn, time.Now(), saved}
-		}
-		s.runnersMu.Unlock()
+	// Read on every request, an indexed lookup, so a runner deleted by another process (gciwog
+	// runner delete) is refused at once. Memory only keeps when its contact was last saved.
+	rn, err := s.store.RunnerByToken(req.Token)
+	if err != nil {
+		slog.Error(fmt.Sprintf("looking up a runner: %v", err))
+		http.Error(w, "storage error", http.StatusInternalServerError)
+		return nil, nil
 	}
 	s.runnersMu.Lock()
 	defer s.runnersMu.Unlock()
-	c = s.runners[req.Token]
-	rn := c.Runner
-	if rn == nil { // unknown, or deleted meanwhile
+	if rn == nil { // unknown, or deleted
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return nil, nil
 	}
+	saved := s.contactSaved[rn.ID] // zero after a restart, so the first contact is saved
 	// Save at most every 30 seconds: runners poll every few seconds, and the runners page reads
 	// the store and shows a runner online for a minute after its last contact.
-	persist := time.Since(c.saved) > runnerTTL/2 || rn.Version != req.Info.Version
+	persist := time.Since(saved) > contactEvery || rn.Version != req.Info.Version
 	rn.Contacted = time.Now()
 	if req.Info.Version != "" {
 		rn.Version, rn.Executor = req.Info.Version, req.Info.Executor
@@ -298,8 +295,7 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 	}
 	rn.IP = clientIP(r)
 	if persist {
-		c.saved = rn.Contacted
-		s.runners[req.Token] = c
+		s.contactSaved[rn.ID] = rn.Contacted
 		if err := s.store.UpdateRunnerContact(rn); err != nil {
 			slog.Info(fmt.Sprintf("runner %d: saving contact: %v", rn.ID, err))
 		}
@@ -332,11 +328,19 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		json.NewEncoder(w).Encode(map[string]any{"id": rn.ID})
 	})
 
-	// gitlab-runner unregister: the runner removes itself.
+	// gitlab-runner unregister: the runner removes itself. One an admin already deleted gets 204
+	// too, so that gitlab-runner drops it from its config.
 	rt.DELETE("/runners", func(c *gin.Context) {
+		var req runnerRequest
+		json.NewDecoder(c.Request.Body).Decode(&req)
 		w := c.Writer
-		rn, _ := s.runner(w, c.Request)
-		if rn == nil {
+		rn, err := s.store.RunnerByToken(req.Token)
+		switch {
+		case err != nil:
+			http.Error(w, "storage error", http.StatusInternalServerError)
+			return
+		case rn == nil:
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if err := s.DeleteRunner(rn.ID); err != nil {

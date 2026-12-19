@@ -54,7 +54,7 @@ type Server struct {
 	lastPipelineID int64
 	lastJobID      int64
 	runnersMu      sync.Mutex
-	runners        map[string]cachedRunner // by token, reloaded from the store after runnerTTL
+	contactSaved   map[int64]time.Time // by runner ID: when its contact was last saved
 
 	bcast logBroadcaster
 	bus   eventBus
@@ -174,7 +174,7 @@ func (b *logBroadcaster) close(jobID int64) {
 func New(o Options) (*Server, error) {
 	s := &Server{
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
-		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, runners: map[string]cachedRunner{},
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
 	case errors.Is(err, store.ErrNoSecretKey):
@@ -653,16 +653,9 @@ func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (sto
 
 // DeleteRunner removes a runner; it gets 403 on its next request. Jobs it is running keep their job tokens.
 func (s *Server) DeleteRunner(id int64) error {
-	// Already gone, e.g. deleted from the command line while its token was still cached.
+	// Already gone, e.g. deleted from the command line meanwhile.
 	if err := s.store.DeleteRunner(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
-	}
-	s.runnersMu.Lock()
-	defer s.runnersMu.Unlock()
-	for t, c := range s.runners {
-		if c.ID == id {
-			delete(s.runners, t)
-		}
 	}
 	slog.Info(fmt.Sprintf("runner %d deleted", id))
 	return nil

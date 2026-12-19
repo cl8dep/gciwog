@@ -1443,16 +1443,12 @@ func TestRunnersChangedByAnotherProcess(t *testing.T) {
 	if err := other.DeleteRunner(rn.ID); err != nil {
 		t.Fatal(err)
 	}
-	if code := verify(); code != http.StatusOK {
-		t.Fatalf("within the cache minute the runner still works: %d", code)
-	}
-	srv.ExpireRunnerCache()
 	if code := verify(); code != http.StatusForbidden {
-		t.Fatalf("a runner deleted by another process after the cache minute: %d", code)
+		t.Fatalf("a runner deleted by another process: %d", code)
 	}
 }
 
-// gitlab-runner unregister right after an admin deleted the runner, while its token is cached.
+// gitlab-runner unregister right after an admin deleted the runner.
 func TestUnregisterDeletedRunner(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "ci.db")
 	srv, ts := newServer(t, dbPath, &fakeForge{})
@@ -1477,5 +1473,80 @@ func TestUnregisterDeletedRunner(t *testing.T) {
 	}
 	if code := r.do("DELETE", "/api/v4/runners", "", body, nil).StatusCode; code != http.StatusNoContent {
 		t.Errorf("unregister: %d", code)
+	}
+}
+
+// A runner deleted while it runs a job: the job finishes with its job token, the runner is refused
+// at once, and the next stage goes to another runner that can take it.
+func TestDeleteBusyRunner(t *testing.T) {
+	f := &fakeForge{config: `
+stages: [first, second]
+a: {stage: first, script: [x]}
+b: {stage: second, script: [y]}
+`}
+	dbPath := filepath.Join(t.TempDir(), "ci.db")
+	srv, ts := newServer(t, dbPath, f)
+	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
+		dbPath = dsn
+	}
+	other, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	busy, busyToken, err := srv.CreateRunner("busy", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := runner{t, ts.URL, busyToken}
+	r2 := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r1.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+
+	job := r1.take()
+	if job == nil || job.JobInfo.Name != "a" {
+		t.Fatalf("first job: %+v", job)
+	}
+	if running, err := other.RunningJobs(); err != nil || !slices.Equal(running[busy.ID], []int64{job.ID}) {
+		t.Fatalf("running jobs: %v %v", running, err)
+	}
+
+	// A busy runner stops polling for jobs: its job's log counts as contact.
+	before, _ := other.RunnerByToken(busyToken)
+	time.Sleep(5 * time.Millisecond)
+	srv.AgeRunnerContacts()
+	log := "working\n"
+	if resp := r1.do("PATCH", "/api/v4/jobs/"+itoa(job.ID)+"/trace", job.Token, []byte(log), map[string]string{"Content-Range": "0-" + itoa(int64(len(log)-1))}); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("trace: %d", resp.StatusCode)
+	}
+	if after, _ := other.RunnerByToken(busyToken); !after.Contacted.After(before.Contacted) {
+		t.Errorf("contact from a job's log not saved: %v, then %v", before.Contacted, after.Contacted)
+	}
+
+	if err := srv.DeleteRunner(busy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if resp := r1.do("POST", "/api/v4/jobs/request", "", []byte(`{"token":"`+busyToken+`"}`), nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a deleted runner asking for a job: %d", resp.StatusCode)
+	}
+	r1.finish(job, "success")
+	if next := r2.take(); next == nil || next.JobInfo.Name != "b" {
+		t.Fatalf("the next stage on the other runner: %+v", next)
+	}
+}
+
+func TestRunnerStorageErrors(t *testing.T) {
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), &fakeForge{})
+	token := newRunner(t, srv, nil, true)
+	r := runner{t, ts.URL, token}
+	if err := srv.CloseStore(); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"token":"` + token + `"}`)
+	if code := r.do("POST", "/api/v4/runners/verify", "", body, nil).StatusCode; code != http.StatusInternalServerError {
+		t.Errorf("verify with the store down: %d", code)
+	}
+	if code := r.do("DELETE", "/api/v4/runners", "", body, nil).StatusCode; code != http.StatusInternalServerError {
+		t.Errorf("unregister with the store down: %d", code)
 	}
 }

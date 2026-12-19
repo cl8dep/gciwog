@@ -72,4 +72,4 @@ Then:
 
 ## Known limits
 
-See the wiki's [Known limitations](https://github.com/cl8dep/gciwog/wiki/Known-limitations).
+See the wiki's [Feature support](https://github.com/cl8dep/gciwog/wiki/Feature-support).

@@ -427,3 +427,22 @@ func TestSigningKeySurvivesRestarts(t *testing.T) {
 		t.Fatal("another secret_key made a new signing key")
 	}
 }
+
+func TestTouchRunner(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	r, token, err := st.CreateRunner("busy", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Truncate(time.Millisecond)
+	if err := st.TouchRunner(r.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.RunnerByToken(token); err != nil || got == nil || !got.Contacted.Equal(at) {
+		t.Errorf("contact: %+v %v, want %v", got, err, at)
+	}
+}
