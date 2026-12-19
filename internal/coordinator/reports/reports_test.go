@@ -73,7 +73,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform"} {
+	for _, name := range []string{"junit", "terraform", "container_scanning"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
@@ -101,5 +101,35 @@ func TestTerraformParser(t *testing.T) {
 	}
 	if m["format_version"] != "1.2" {
 		t.Errorf("format_version: %v", m["format_version"])
+	}
+}
+
+func TestContainerScanningParser(t *testing.T) {
+	input := `{"version":"15.0.0","vulnerabilities":[{"name":"openssl: overflow","description":"bad","severity":"High",
+"identifiers":[{"type":"cwe","value":"787"},{"type":"cve","value":"CVE-2024-0001"}],
+"location":{"image":"alpine:3.18","dependency":{"package":{"name":"openssl"},"version":"3.1.0"}}}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.([]any)
+	if len(vs) != 1 {
+		t.Fatalf("want 1 vulnerability, got %d", len(vs))
+	}
+	v := vs[0].(map[string]any)
+	for k, want := range map[string]string{"severity": "High", "cve": "CVE-2024-0001", "package": "openssl", "version": "3.1.0", "image": "alpine:3.18"} {
+		if v[k] != want {
+			t.Errorf("%s = %v, want %s", k, v[k], want)
+		}
+	}
+}
+
+func TestContainerScanningEmpty(t *testing.T) {
+	data, err := For("container_scanning").Parse(strings.NewReader(`{"vulnerabilities":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vs := data.([]any); len(vs) != 0 {
+		t.Errorf("want none, got %v", vs)
 	}
 }

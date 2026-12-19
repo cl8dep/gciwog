@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail } from '../api.ts';
+import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -24,6 +24,9 @@ const rows = computed(() => p.value?.jobs.map((job) => ({ job, pipeline: p.value
 const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
 
 const terraformReport = ref<Record<string, unknown> | null>(null);
+
+const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
+const vulnerabilities = ref<(Vulnerability & { job: string })[] | null>(null);
 
 // Aggregate per-job stats for the Jobs table
 const junitByJob = computed(() => {
@@ -53,6 +56,7 @@ const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
   if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
+  if (vulnerabilities.value?.length) t.push(['security', 'Security']);
   return t;
 });
 
@@ -110,6 +114,15 @@ watch(() => p.value?.id, async (pid) => {
     terraformReport.value = plans.length ? plans[plans.length - 1] : null;
   } catch {
     // no terraform report for this pipeline
+  }
+  try {
+    const data = await get<Record<string, Vulnerability[]>>(`/pipelines/${pid}/report/container_scanning`);
+    const jobName = (jid: string) => p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
+    vulnerabilities.value = Object.entries(data)
+      .flatMap(([jid, vs]) => vs.map((v) => ({ ...v, job: jobName(jid) })))
+      .sort((a, b) => severityRank.indexOf(a.severity.toLowerCase()) - severityRank.indexOf(b.severity.toLowerCase()));
+  } catch {
+    // no container scanning report for this pipeline
   }
 });
 
@@ -288,6 +301,27 @@ async function act(path: string) {
               </tbody>
             </table>
           </template>
+        </div>
+
+        <div v-else-if="route.query.tab === 'security' && vulnerabilities" class="gl-p-5">
+          <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+            <thead role="rowgroup"><tr role="row">
+              <th role="columnheader" style="width:110px"><div>Severity</div></th>
+              <th role="columnheader"><div>Vulnerability</div></th>
+              <th role="columnheader" style="width:170px"><div>CVE</div></th>
+              <th role="columnheader"><div>Package</div></th>
+              <th role="columnheader"><div>Image</div></th>
+            </tr></thead>
+            <tbody role="rowgroup">
+              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row">
+                <td role="cell" data-label="Severity"><div class="gl-capitalize">{{ v.severity.toLowerCase() }}</div></td>
+                <td role="cell" data-label="Vulnerability"><div :title="v.description">{{ v.name }}</div></td>
+                <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
+                <td role="cell" data-label="Package"><div>{{ v.package }}<span v-if="v.version" class="gl-text-subtle"> {{ v.version }}</span></div></td>
+                <td role="cell" data-label="Image"><div class="gl-font-monospace">{{ v.image }}</div></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
 
         <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">

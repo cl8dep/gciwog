@@ -23,6 +23,8 @@ func For(artifactType string) Parser {
 		return junitParser{}
 	case "terraform":
 		return terraformParser{}
+	case "container_scanning":
+		return containerScanningParser{}
 	default:
 		return nil
 	}
@@ -176,6 +178,74 @@ func (terraformParser) Parse(r io.Reader) (any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// --- Container scanning ---
+
+type containerScanningParser struct{}
+
+func (containerScanningParser) Name() string { return "container_scanning" }
+
+type Vulnerability struct {
+	Severity    string `json:"severity"`
+	Name        string `json:"name"`
+	CVE         string `json:"cve,omitempty"`
+	Package     string `json:"package,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Image       string `json:"image,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+func (containerScanningParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Vulnerabilities []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Severity    string `json:"severity"`
+			Identifiers []struct {
+				Type  string `json:"type"`
+				Value string `json:"value"`
+			} `json:"identifiers"`
+			Location struct {
+				Image      string `json:"image"`
+				Dependency struct {
+					Package struct {
+						Name string `json:"name"`
+					} `json:"package"`
+					Version string `json:"version"`
+				} `json:"dependency"`
+			} `json:"location"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return nil, err
+	}
+	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
+	for _, v := range doc.Vulnerabilities {
+		x := Vulnerability{
+			Severity: v.Severity, Name: v.Name, Description: v.Description, Image: v.Location.Image,
+			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+		}
+		for _, id := range v.Identifiers {
+			if id.Type == "cve" {
+				x.CVE = id.Value
+				break
+			}
+		}
+		out = append(out, x)
+	}
+	// Round-trip through JSON so the API returns it as-is, like the other parsers.
+	b, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	var res any
+	err = json.Unmarshal(b, &res)
+	return res, err
 }
 
 func firstNonEmpty(a, b string) string {
