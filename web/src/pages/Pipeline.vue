@@ -27,7 +27,8 @@ const terraformReport = ref<Record<string, unknown> | null>(null);
 
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
-const vulnerabilities = ref<(Vulnerability & { job: string })[] | null>(null);
+const vulnerabilities = ref<(Vulnerability & { job: string })[]>([]);
+const hasVulnReport = ref(false);
 
 // Aggregate per-job stats for the Jobs table
 const junitByJob = computed(() => {
@@ -57,7 +58,7 @@ const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
   if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
-  if (vulnerabilities.value?.length) t.push(['security', 'Security']);
+  t.push(['security', 'Security']);
   return t;
 });
 
@@ -119,6 +120,7 @@ watch(() => p.value?.id, async (pid) => {
   try {
     const data = await get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/container_scanning`);
     const reports = Object.values(data);
+    hasVulnReport.value = reports.length > 0;
     for (const r of reports) {
       vulnTotals.value.total += r.total;
       for (const [k, n] of Object.entries(r.counts)) vulnTotals.value.counts[k] = (vulnTotals.value.counts[k] ?? 0) + n;
@@ -309,7 +311,16 @@ async function act(path: string) {
           </template>
         </div>
 
-        <div v-else-if="route.query.tab === 'security' && vulnerabilities" class="gl-p-5">
+        <div v-else-if="route.query.tab === 'security'" class="gl-p-5">
+          <div v-if="!vulnerabilities.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
+            <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
+            <p v-if="hasVulnReport" class="gl-font-bold gl-text-default gl-mb-2">The container scanning report has no findings</p>
+            <template v-else>
+              <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
+              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code> to show results here.</p>
+            </template>
+          </div>
+          <template v-else>
           <p class="gl-mb-4 gl-text-subtle">
             <span v-for="sev in severityRank.filter((k) => vulnTotals.counts[k])" :key="sev" class="gl-mr-4 gl-capitalize"><strong>{{ vulnTotals.counts[sev] }}</strong> {{ sev }}</span>
             <span v-if="vulnerabilities.length < vulnTotals.total">Showing {{ vulnerabilities.length }} of {{ vulnTotals.total }}</span>
@@ -332,6 +343,7 @@ async function act(path: string) {
               </tr>
             </tbody>
           </table>
+          </template>
         </div>
 
         <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">
