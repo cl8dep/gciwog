@@ -86,12 +86,27 @@ func (s *Server) sign(claims map[string]any) (string, error) {
 	return unsigned + "." + b64(sig), nil
 }
 
+// fromFork tells whether p or a pipeline upstream of it comes from a fork. Call it with the lock held.
+func (s *Server) fromFork(p *pipeline.Pipeline) bool {
+	for p.Event.Fork == "" {
+		if p.ParentJob == 0 {
+			return false
+		}
+		t := s.jobs[p.ParentJob]
+		if t == nil {
+			return true // the upstream pipeline is gone, so it cannot be cleared
+		}
+		p = t.Pipeline
+	}
+	return true
+}
+
 // idTokens are the job's id_tokens as masked variables, with aud expanded with vars, the job's
-// variables. Call it with the lock held. A pipeline from a fork gets none, approved or
-// not: its branch names are the fork author's, so a fork branch called main would pass for this
-// repository's main in a cloud's trust policy.
+// variables. A pipeline from a fork gets none, approved or not, and neither does one it triggers:
+// its branch names are the fork author's, so a fork branch called main would pass for this
+// repository's main in a cloud's trust policy. Call it with the lock held.
 func (s *Server) idTokens(j *pipeline.Job, rn *store.Runner, vars []map[string]any) ([]map[string]any, error) {
-	if len(j.Spec.IDTokens) == 0 || j.Pipeline.Event.Fork != "" {
+	if len(j.Spec.IDTokens) == 0 || s.fromFork(j.Pipeline) {
 		return nil, nil
 	}
 	if s.signer == nil {

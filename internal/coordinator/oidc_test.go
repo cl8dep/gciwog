@@ -183,6 +183,30 @@ func TestIDTokensNeedSecretKey(t *testing.T) {
 	}
 }
 
+// Use case: an approved fork pull request triggers a pipeline on this repository's main. That
+// pipeline runs what the fork asked for, so it gets no token either.
+func TestIDTokensNotDownstreamOfForks(t *testing.T) {
+	cfg := "bump: {trigger: {project: acme/deployer, branch: main}, rules: [{when: always}]}\n"
+	f := &fakeForge{config: cfg, event: &forge.Event{Repo: "acme/app", Ref: "main", Sha: "f0f0f0", Fork: "mallory/app",
+		MergeRequest: &forge.MergeRequest{IID: 7, TargetBranch: "main"}},
+		files: map[string]string{"acme/deployer:.gitlab-ci.yml": "deploy: {id_tokens: {AWS_TOKEN: {aud: sts.amazonaws.com}}, script: [x]}\n"}}
+	srv, ts, st, _ := newKeyedServer(t, f)
+	st.SetForkPolicy("fake", "", "", "approval")
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	pipelineStatus(t, srv, 1)
+	if err := srv.Approve(1); err != nil {
+		t.Fatal(err)
+	}
+	j := r.take()
+	if j == nil || j.JobInfo.Name != "deploy" {
+		t.Fatalf("downstream job: %+v", j)
+	}
+	if len(payloadVars(j)["AWS_TOKEN"].values) != 0 {
+		t.Error("a pipeline triggered by a fork got ID tokens")
+	}
+}
+
 // Use case: a trust policy keyed on user_login. A display name, as a pipeline run from the UI
 // carries, can be changed by its owner, so it does not become user_login.
 func TestIDTokensUserLoginNeedsAnAccount(t *testing.T) {
