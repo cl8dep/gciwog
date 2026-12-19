@@ -155,12 +155,16 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		env := s.Predefined(parent)
 		id := strconv.FormatInt(parent.ID, 10)
 		env["CI_PIPELINE_ID"], env["CI_PIPELINE_IID"] = id, id
-		for k, v := range j.Variables {
+		for k, v := range parent.Variables {
 			env[k] = v
 		}
 		for k, v := range j.Variables {
+			env[k] = v
+		}
+		// Only what the parent defines is resolved here; admin variables and secrets are never copied into the child.
+		for k, v := range j.Variables {
 			if !slices.Contains(j.Spec.Raw, k) {
-				v = pipeline.Expand(v, env)
+				v = pipeline.ExpandKnown(v, env)
 			}
 			vars[k] = v
 		}
@@ -372,7 +376,7 @@ func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
 		return nil, err
 	}
 	s.lastJobID = n.ID
-	s.jobs[n.ID] = n
+	s.index(n)
 	j.Retried = true
 	p := j.Pipeline
 	i := slices.Index(p.Jobs, j)

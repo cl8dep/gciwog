@@ -1,7 +1,6 @@
 package coordinator
 
 import (
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -154,13 +153,8 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		j := s.jobs[id]
 		allowed := false
 		if j != nil {
-			for _, q := range s.pipelines {
-				if q != j.Pipeline && !s.sameHierarchy(q, j.Pipeline) {
-					continue
-				}
-				for _, o := range q.Jobs {
-					allowed = allowed || (subtle.ConstantTimeCompare([]byte(o.Token), []byte(token)) == 1 && o.State == pipeline.Running && s.mayDownload(o, j))
-				}
+			if o := s.tokens[token]; o != nil && token != "" {
+				allowed = o.State == pipeline.Running && s.mayDownload(o, j)
 			}
 		}
 		s.mu.Unlock()

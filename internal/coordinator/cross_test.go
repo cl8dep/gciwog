@@ -293,3 +293,32 @@ func (h *hier) kidID() (id int64) {
 	h.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) { id = ps[0].Job("kid").ID })
 	return
 }
+
+func TestNeedsPipelineDependenciesWin(t *testing.T) {
+	h := startHier(t, crossParent, "use: {script: [x], dependencies: [], needs: [{pipeline: $PARENT_PIPELINE_ID, job: make}]}\n")
+	if use := h.childJob(); use == nil || len(use.Dependencies) != 0 {
+		t.Fatalf("job: %+v", use)
+	}
+}
+
+func TestTriggerVariablesExpandOnlyWhatTheParentDefines(t *testing.T) {
+	parent := `
+kid:
+  trigger: {include: [{local: child.yml}]}
+  variables: {ID: $CI_PIPELINE_ID, ADMIN: $ADMIN_SECRET, DOLLARS: "a$$b", HOME_CMD: "echo $HOME"}
+`
+	f := &fakeForge{config: parent, files: map[string]string{"acme/app:child.yml": "use: {script: [x]}\n"}}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 2)
+	use := r.take()
+	if use == nil {
+		t.Fatal("no child job")
+	}
+	for k, want := range map[string]string{"ID": "1", "ADMIN": "$ADMIN_SECRET", "DOLLARS": "a$$b", "HOME_CMD": "echo $HOME"} {
+		if got := use.variable(k); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+}
