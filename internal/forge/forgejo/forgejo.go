@@ -203,6 +203,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 			Title   string `json:"title"`
 			HTMLURL string `json:"html_url"`
 			Draft   bool   `json:"is_draft"`
+			Flow    int    `json:"flow"` // 1 for AGit: pushed to refs/for/<branch>, by anyone who can read the repository
 			Labels  []struct{ Name string }
 			Head    struct {
 				Ref  string `json:"ref"`
@@ -224,7 +225,7 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		return nil, err
 	}
 	pr := p.PullRequest
-	if p.Action != "opened" && p.Action != "synchronize" && p.Action != "reopened" {
+	if p.Action != "opened" && p.Action != "synchronized" && p.Action != "reopened" {
 		return nil, nil
 	}
 	if pr.Head.Repo == nil {
@@ -241,7 +242,9 @@ func (f *Forge) pullRequest(body []byte) (*forge.Event, error) {
 		Repo: pr.Base.Repo.FullName, Ref: pr.Head.Ref, Sha: pr.Head.Sha,
 		DefaultBranch: p.Repository.DefaultBranch, MergeRequest: mr, Author: p.Sender.author(),
 	}
-	if pr.Head.Repo.FullName != pr.Base.Repo.FullName {
+	// An AGit pull request names the base repository as its head, but its author may only have read
+	// access, so it is handled like a fork's.
+	if pr.Head.Repo.FullName != pr.Base.Repo.FullName || pr.Flow == 1 {
 		ev.Fork = pr.Head.Repo.FullName // its commits are reachable from the base repository as refs/pull/N/head
 	}
 	if c, err := f.commitInfo(*ev, pr.Head.Sha); err == nil {

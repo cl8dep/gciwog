@@ -98,12 +98,15 @@ func TestPipelines_Filter(t *testing.T) {
 
 func TestRunner_CRUD(t *testing.T) {
 	s := openStore(t)
-	r := &store.Runner{
-		ID: 1, Name: "test-runner", TokenHash: "hash1",
-		Tags: []string{"docker"}, Created: time.Now().Truncate(time.Millisecond),
-	}
-	if err := s.InsertRunner(r); err != nil {
+	r, token, err := s.CreateRunner("test-runner", []string{"docker"}, false)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.RunnerByToken(token); err != nil || got == nil || got.ID != r.ID {
+		t.Fatalf("RunnerByToken: %v %v", got, err)
+	}
+	if got, err := s.RunnerByToken("glrt-wrong"); err != nil || got != nil {
+		t.Fatalf("RunnerByToken with a wrong token: %v %v", got, err)
 	}
 	runners, err := s.Runners()
 	if err != nil || len(runners) != 1 {
@@ -122,6 +125,9 @@ func TestRunner_CRUD(t *testing.T) {
 	runners, _ = s.Runners()
 	if len(runners) != 0 {
 		t.Error("runner should be deleted")
+	}
+	if got, _ := s.RunnerByToken(token); got != nil {
+		t.Error("a deleted runner's token should not authenticate")
 	}
 }
 
@@ -388,5 +394,36 @@ func TestForkPolicyRemoveKeepsChildren(t *testing.T) {
 		if p, err := s.ForkPolicyOf("gh", c[0], c[1]); err != nil || p != c[2] {
 			t.Errorf("%s/%s: %q %v, want %q", c[0], c[1], p, err, c[2])
 		}
+	}
+}
+
+// Use case: gciwog restarts. Clouds that trust it kept its public key, so the signing key must stay
+// the same, and a different secret_key must not quietly make a new one.
+func TestSigningKeySurvivesRestarts(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "ci.db")
+	key := bytes.Repeat([]byte{7}, 32)
+	open := func(k []byte) *store.Store {
+		s, err := store.Open(dsn, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open(key)
+	first, err := s.SigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = open(key)
+	again, err := s.SigningKey()
+	if err != nil || !again.Equal(first) {
+		t.Fatalf("the key changed after a restart: %v", err)
+	}
+	s.Close()
+	s = open(bytes.Repeat([]byte{8}, 32))
+	defer s.Close()
+	if _, err := s.SigningKey(); err == nil {
+		t.Fatal("another secret_key made a new signing key")
 	}
 }

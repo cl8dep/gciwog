@@ -34,7 +34,7 @@ type Control interface {
 	Cancel(id int64) error
 	CancelPipeline(id int64) error
 	Approve(id int64) error
-	ReadRunners(fn func([]*store.Runner))
+	Runners() ([]*store.Runner, error)
 	CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error)
 	DeleteRunner(id int64) error
 	RunForm(forge, repo, ref string, tag bool) ([]pipeline.FormVar, error)

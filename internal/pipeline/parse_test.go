@@ -84,6 +84,9 @@ func TestParseRejectsUnsupportedKeywords(t *testing.T) {
 		"a: {extends: .x, script: [x]}\n":                                           "extends: .x is not defined",
 		"build:\n  script:\n    - echo FAILED: no\n":                                "line 3: script line was read as a key/value pair; quote the line",
 		"build: [x]\n": "top level: unsupported keywords: build",
+		"build:\n  script: [x]\n  id_tokens: {TOKEN: {}}\n":                 "id_tokens: TOKEN: aud is required",
+		"build:\n  script: [x]\n  id_tokens: {1BAD: {aud: x}}\n":            `id_tokens: "1BAD" is not a valid variable name`,
+		"build:\n  script: [x]\n  id_tokens: {TOKEN: {aud: x, scope: y}}\n": "TOKEN: unsupported keywords: scope",
 	} {
 		if _, err := Parse([]byte(in), nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q:\n got %v\nwant %q", in, err, want)
@@ -195,5 +198,24 @@ nested:
 func TestExpandEscapedDollar(t *testing.T) {
 	if got := expand("a$$HOME", nil); got != "a$HOME" {
 		t.Errorf("expand: %q", got)
+	}
+}
+
+func TestIDTokensParse(t *testing.T) {
+	jobs, err := Parse([]byte(`
+variables: {POOL: ci}
+default:
+  id_tokens: {GCP: {aud: "https://iam.googleapis.com/$POOL"}}
+a: {script: [x]}
+b: {script: [x], id_tokens: {AWS: {aud: [sts.amazonaws.com, vault]}}}
+`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs[0].Spec.IDTokens; len(got) != 1 || !slices.Equal(got["GCP"], []string{"https://iam.googleapis.com/$POOL"}) {
+		t.Errorf("default id_tokens, expanded only when the job starts: %v", got)
+	}
+	if got := jobs[1].Spec.IDTokens; len(got) != 1 || !slices.Equal(got["AWS"], []string{"sts.amazonaws.com", "vault"}) {
+		t.Errorf("a job's id_tokens replace default's: %v", got)
 	}
 }

@@ -65,7 +65,7 @@ A single Go binary that:
 
 ## Features
 
-Pipelines, composition, downstream pipelines, artifacts and caches, releases, pull requests and runners are covered in the [wiki](https://github.com/cl8dep/gciwog/wiki), with the full list of supported syntax in [Known limitations](https://github.com/cl8dep/gciwog/wiki/Known-limitations).
+Pipelines, composition, downstream pipelines, artifacts and caches, releases, pull requests, cloud credentials with `id_tokens` and runners are covered in the [wiki](https://github.com/cl8dep/gciwog/wiki), with the full list of supported syntax in [Known limitations](https://github.com/cl8dep/gciwog/wiki/Known-limitations).
 
 ## Install
 

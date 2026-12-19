@@ -91,6 +91,9 @@ func rawKeys(n *yaml.Node) map[string]bool {
 
 var varRef = regexp.MustCompile(`\$\$|\$\{(\w+)\}|\$(\w+)`)
 
+// Expand is expand for the coordinator, which expands id_tokens audiences with the job's variables.
+func Expand(s string, vars map[string]string) string { return expand(s, vars) }
+
 // expand replaces $VAR and ${VAR} with their values, which may refer to other variables.
 func expand(s string, vars map[string]string) string {
 	for range 10 {
