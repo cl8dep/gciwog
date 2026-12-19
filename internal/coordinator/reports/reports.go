@@ -6,9 +6,9 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -28,8 +28,8 @@ func For(artifactType string) Parser {
 		return terraformParser{}
 	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
 		return performanceParser{artifactType}
-	case "container_scanning":
-		return containerScanningParser{}
+	case "container_scanning", "dependency_scanning":
+		return vulnerabilityParser{name: artifactType}
 	default:
 		return nil
 	}
@@ -217,11 +217,12 @@ func (performanceParser) Parse(r io.Reader) (any, error) {
 	return subjects, nil
 }
 
-// --- Container scanning ---
+// --- Container and dependency scanning ---
 
-type containerScanningParser struct{}
+// Both report types share GitLab's vulnerability schema; they differ in location.image and location.file.
+type vulnerabilityParser struct{ name string }
 
-func (containerScanningParser) Name() string { return "container_scanning" }
+func (p vulnerabilityParser) Name() string { return p.name }
 
 const maxVulnerabilities = 500
 
@@ -234,6 +235,7 @@ type Vulnerability struct {
 	Package     string       `json:"package,omitempty"`
 	Version     string       `json:"version,omitempty"`
 	Image       string       `json:"image,omitempty"`
+	File        string       `json:"file,omitempty"`
 	Description string       `json:"description,omitempty"`
 	Solution    string       `json:"solution,omitempty"`
 	Identifiers []Identifier `json:"identifiers,omitempty"`
@@ -252,57 +254,28 @@ type Link struct {
 	URL  string `json:"url"`
 }
 
-func (containerScanningParser) Parse(r io.Reader) (any, error) {
+func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	r, err := decompress(r)
 	if err != nil {
 		return nil, err
 	}
-	var doc struct {
-		Vulnerabilities []struct {
-			Name        string       `json:"name"`
-			Description string       `json:"description"`
-			Severity    string       `json:"severity"`
-			Solution    string       `json:"solution"`
-			Identifiers []Identifier `json:"identifiers"`
-			Links       []Link       `json:"links"`
-			Location    struct {
-				Image      string `json:"image"`
-				Dependency struct {
-					Package struct {
-						Name string `json:"name"`
-					} `json:"package"`
-					Version string `json:"version"`
-				} `json:"dependency"`
-			} `json:"location"`
-		} `json:"vulnerabilities"`
-	}
-	if err := json.NewDecoder(r).Decode(&doc); err != nil {
-		return nil, err
-	}
-	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
-	for _, v := range doc.Vulnerabilities {
-		x := Vulnerability{
-			Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image,
-			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
-		}
-		if x.Name == "" { // name is optional in the schema and trivy omits it
-			x.Name = truncate(firstLine(v.Description), 120)
-		}
-		for _, id := range v.Identifiers {
-			if id.Type == "cve" {
-				x.CVE = id.Value
-				break
-			}
-		}
-		if x.Name == "" {
-			x.Name = firstNonEmpty(x.CVE, x.Package)
-		}
-		out = append(out, x)
-	}
-	// Keep only the worst findings: scans can have tens of thousands, the raw artifact keeps them all.
-	counts := map[string]int{}
-	for _, v := range out {
-		counts[strings.ToLower(v.Severity)]++
+	type finding struct {
+		Name        string       `json:"name"`
+		Description string       `json:"description"`
+		Severity    string       `json:"severity"`
+		Solution    string       `json:"solution"`
+		Identifiers []Identifier `json:"identifiers"`
+		Links       []Link       `json:"links"`
+		Location    struct {
+			Image      string `json:"image"`
+			File       string `json:"file"`
+			Dependency struct {
+				Package struct {
+					Name string `json:"name"`
+				} `json:"package"`
+				Version string `json:"version"`
+			} `json:"dependency"`
+		} `json:"location"`
 	}
 	rank := func(sev string) int {
 		if i := slices.Index(severityOrder, strings.ToLower(sev)); i >= 0 {
@@ -310,8 +283,66 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 		}
 		return len(severityOrder)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return rank(out[i].Severity) < rank(out[j].Severity) })
-	total := len(out)
+	// Scans can have tens of thousands of findings and the raw artifact keeps them all, so
+	// stream them: count every one, keep at most the cap per severity, and the worst ones win below.
+	counts := map[string]int{}
+	total := 0
+	buckets := make([][]Vulnerability, len(severityOrder)+1)
+	dec := json.NewDecoder(r)
+	if err := expectDelim(dec, '{'); err != nil {
+		return nil, err
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		if key != "vulnerabilities" {
+			if err := skipValue(dec); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := expectDelim(dec, '['); err != nil {
+			return nil, err
+		}
+		for dec.More() {
+			var v finding
+			if err := dec.Decode(&v); err != nil {
+				return nil, err
+			}
+			total++
+			counts[strings.ToLower(v.Severity)]++
+			k := rank(v.Severity)
+			if len(buckets[k]) >= maxVulnerabilities {
+				continue
+			}
+			x := Vulnerability{
+				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File,
+				Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+			}
+			if x.Name == "" { // name is optional in the schema and trivy omits it
+				x.Name = truncate(firstLine(v.Description), 120)
+			}
+			for _, id := range v.Identifiers {
+				if id.Type == "cve" {
+					x.CVE = id.Value
+					break
+				}
+			}
+			if x.Name == "" {
+				x.Name = firstNonEmpty(x.CVE, x.Package)
+			}
+			buckets[k] = append(buckets[k], x)
+		}
+		if err := expectDelim(dec, ']'); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]Vulnerability, 0, maxVulnerabilities)
+	for _, b := range buckets {
+		out = append(out, b...)
+	}
 	if len(out) > maxVulnerabilities {
 		out = out[:maxVulnerabilities]
 	}
@@ -343,6 +374,37 @@ func truncate(s string, n int) string {
 		return string(r[:n]) + "..."
 	}
 	return s
+}
+
+func expectDelim(dec *json.Decoder, want json.Delim) error {
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := t.(json.Delim); !ok || d != want {
+		return fmt.Errorf("unexpected JSON token %v, want %v", t, want)
+	}
+	return nil
+}
+
+// skipValue discards the next value without building it in memory.
+func skipValue(dec *json.Decoder) error {
+	for depth := 0; ; {
+		t, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := t.(json.Delim); ok {
+			if d == '{' || d == '[' {
+				depth++
+			} else {
+				depth--
+			}
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
 }
 
 func firstNonEmpty(a, b string) string {

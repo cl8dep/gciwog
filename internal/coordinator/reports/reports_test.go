@@ -97,7 +97,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning"} {
+	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning", "dependency_scanning"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
@@ -230,5 +230,46 @@ func TestContainerScanningNameFallsBackToCVEThenPackage(t *testing.T) {
 	vs := data.(map[string]any)["vulnerabilities"].([]any)
 	if vs[0].(map[string]any)["name"] != "CVE-1" || vs[1].(map[string]any)["name"] != "pkg" {
 		t.Errorf("names = %v, %v", vs[0], vs[1])
+	}
+}
+
+func TestDependencyScanningParser(t *testing.T) {
+	input := `{"version":"15.0.7","dependency_files":[{"path":"package-lock.json","package_manager":"npm","dependencies":[]}],
+"vulnerabilities":[{"id":"abc","name":"Prototype pollution in lodash","severity":"High","solution":"Upgrade to 4.17.21",
+"identifiers":[{"type":"gemnasium","name":"Gemnasium-1","value":"1","url":"https://gemnasium.test/1"},{"type":"cve","name":"CVE-2021-23337","value":"CVE-2021-23337"}],
+"links":[{"url":"https://nvd.test/CVE-2021-23337"}],
+"location":{"file":"package-lock.json","dependency":{"package":{"name":"lodash"},"version":"4.17.0","direct":true}}}]}`
+	data, err := For("dependency_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := data.(map[string]any)
+	if m["total"] != float64(1) || m["counts"].(map[string]any)["high"] != float64(1) {
+		t.Errorf("total/counts = %v %v", m["total"], m["counts"])
+	}
+	v := m["vulnerabilities"].([]any)[0].(map[string]any)
+	for k, want := range map[string]string{"name": "Prototype pollution in lodash", "cve": "CVE-2021-23337", "package": "lodash", "version": "4.17.0", "file": "package-lock.json", "solution": "Upgrade to 4.17.21"} {
+		if v[k] != want {
+			t.Errorf("%s = %v, want %s", k, v[k], want)
+		}
+	}
+	if v["image"] != nil {
+		t.Errorf("image = %v, want none", v["image"])
+	}
+}
+
+func TestVulnerabilityParserSkipsOtherKeysAndRejectsBadJSON(t *testing.T) {
+	input := `{"scan":{"a":[1,{"b":null}]},"vulnerabilities":[{"name":"x","severity":"Low"}],"dependency_files":[{"path":"a","dependencies":[{"package":{"name":"p"}}]}],"remediations":[]}`
+	data, err := For("dependency_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(data.(map[string]any)["vulnerabilities"].([]any)); n != 1 {
+		t.Errorf("want 1 finding, got %d", n)
+	}
+	for _, bad := range []string{``, `[]`, `{"vulnerabilities":[{"name":`, `{"vulnerabilities":{}}`} {
+		if _, err := For("dependency_scanning").Parse(strings.NewReader(bad)); err == nil {
+			t.Errorf("%q should fail", bad)
+		}
 	}
 }

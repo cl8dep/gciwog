@@ -31,11 +31,12 @@ const terraformReport = ref<Record<string, unknown> | null>(null);
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
 const rank = (sev: string) => { const i = severityRank.indexOf(sev.toLowerCase()); return i < 0 ? severityRank.length : i; };
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
-const vulnerabilities = ref<(Vulnerability & { job: string })[]>([]);
-const selectedVuln = ref<Vulnerability | null>(null);
+const vulnerabilities = ref<(Vulnerability & { job: string; scanner: string })[]>([]);
+const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning' };
+const selectedVuln = ref<(Vulnerability & { job?: string; scanner?: string }) | null>(null);
 const vulnDialog = ref<HTMLElement>();
 let vulnOpener: HTMLElement | null = null;
-function openVuln(v: Vulnerability, e: Event) {
+function openVuln(v: Vulnerability & { job?: string; scanner?: string }, e: Event) {
   vulnOpener = e.currentTarget as HTMLElement;
   selectedVuln.value = v;
   nextTick(() => vulnDialog.value?.focus());
@@ -155,22 +156,32 @@ async function loadReports(pid: number) {
     // no terraform report for this pipeline
   }
   try {
-    const data = await get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/container_scanning`);
+    const types = Object.keys(scanners);
+    // Only a 404 means the pipeline has no such report; any other failure keeps what is shown.
+    const results = await Promise.all(types.map((t) => get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/${t}`).catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return {};
+      throw e;
+    })));
     if (seq !== reportSeq) return;
-    const reports = Object.values(data);
-    hasVulnReport.value = reports.length > 0;
     const totals = { total: 0, counts: {} as Record<string, number> };
-    for (const r of reports) {
-      totals.total += r.total;
-      for (const [k, n] of Object.entries(r.counts)) totals.counts[k] = (totals.counts[k] ?? 0) + n;
-    }
+    const found: typeof vulnerabilities.value = [];
+    let any = false;
+    results.forEach((data, i) => {
+      for (const [jid, r] of Object.entries(data)) {
+        any = true;
+        // Reports stored before the findings table existed have another shape.
+        const list = Array.isArray(r.vulnerabilities) ? r.vulnerabilities : [];
+        totals.total += r.total ?? list.length;
+        for (const [k, n] of Object.entries(r.counts ?? {})) totals.counts[k] = (totals.counts[k] ?? 0) + n;
+        const job = p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
+        found.push(...list.map((v) => ({ ...v, job, scanner: scanners[types[i]] })));
+      }
+    });
+    hasVulnReport.value = any;
     vulnTotals.value = totals;
-    const jobName = (jid: string) => p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
-    vulnerabilities.value = Object.entries(data)
-      .flatMap(([jid, r]) => r.vulnerabilities.map((v) => ({ ...v, job: jobName(jid) })))
-      .sort((a, b) => rank(a.severity) - rank(b.severity));
+    vulnerabilities.value = found.sort((a, b) => rank(a.severity) - rank(b.severity));
   } catch {
-    // no container scanning report for this pipeline
+    // no scanning report for this pipeline
   }
 }
 
@@ -357,10 +368,13 @@ async function act(path: string) {
         <div v-else-if="route.query.tab === 'security'" class="gl-p-5">
           <div v-if="!vulnerabilities.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
             <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
-            <p v-if="hasVulnReport" class="gl-font-bold gl-text-default gl-mb-2">The container scanning report has no findings</p>
+            <template v-if="hasVulnReport">
+              <p class="gl-font-bold gl-text-default gl-mb-2">The scanning reports list no findings</p>
+              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM; its CycloneDX SBOM is not shown here.</p>
+            </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
-              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code> to show results here.</p>
+              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code> or <code>artifacts:reports:dependency_scanning</code> to show results here.</p>
             </template>
           </div>
           <template v-else>
@@ -374,7 +388,8 @@ async function act(path: string) {
               <th role="columnheader"><div>Vulnerability</div></th>
               <th role="columnheader" style="width:170px"><div>CVE</div></th>
               <th role="columnheader"><div>Package</div></th>
-              <th role="columnheader"><div>Image</div></th>
+              <th role="columnheader"><div>Image or file</div></th>
+              <th role="columnheader" style="width:160px"><div>Scanner</div></th>
             </tr></thead>
             <tbody role="rowgroup">
               <tr v-for="(v, i) in vulnerabilities" :key="i" role="row" tabindex="0" class="gl-cursor-pointer hover:gl-bg-subtle" @click="openVuln(v, $event)" @keydown.enter="openVuln(v, $event)">
@@ -382,7 +397,8 @@ async function act(path: string) {
                 <td role="cell" data-label="Vulnerability"><div>{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
                 <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
-                <td role="cell" data-label="Image"><div class="gl-font-monospace">{{ v.image }}</div></td>
+                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || v.file }}</div></td>
+                <td role="cell" data-label="Scanner"><div>{{ v.scanner }}</div></td>
               </tr>
             </tbody>
           </table>
@@ -492,6 +508,14 @@ async function act(path: string) {
               <td class="gl-py-2 gl-pr-4 gl-font-bold" style="width:140px">Severity</td>
               <td class="gl-py-2 gl-capitalize">{{ selectedVuln.severity.toLowerCase() }}</td>
             </tr>
+            <tr v-if="selectedVuln.scanner" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Scanner</td>
+              <td class="gl-py-2">{{ selectedVuln.scanner }}</td>
+            </tr>
+            <tr v-if="selectedVuln.job" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Job</td>
+              <td class="gl-py-2">{{ selectedVuln.job }}</td>
+            </tr>
             <tr v-if="selectedVuln.cve" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">CVE</td>
               <td class="gl-py-2 gl-font-monospace">{{ selectedVuln.cve }}</td>
@@ -512,6 +536,10 @@ async function act(path: string) {
             <tr v-if="selectedVuln.image" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">Image</td>
               <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.image }}</td>
+            </tr>
+            <tr v-if="selectedVuln.file" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">File</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.file }}</td>
             </tr>
             <tr v-if="selectedVuln.description" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Description</td>
