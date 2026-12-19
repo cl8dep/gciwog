@@ -112,13 +112,12 @@ func (s *server) getJob(c *gin.Context) {
 	}
 	if j.RunnerID != 0 {
 		out.Runner = &Runner{ID: j.RunnerID, Name: "deleted"}
-		s.ctl.ReadRunners(func(rs []*store.Runner) {
-			for _, r := range rs {
-				if r.ID == j.RunnerID {
-					out.Runner.Name = r.Name
-				}
+		rs, _ := s.ctl.Runners() // the job still shows without its runner's name
+		for _, r := range rs {
+			if r.ID == j.RunnerID {
+				out.Runner.Name = r.Name
 			}
-		})
+		}
 	}
 	for _, o := range p.Current() {
 		if o.Stage == j.Stage {

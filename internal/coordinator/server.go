@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -54,7 +53,8 @@ type Server struct {
 	jobs           map[int64]*pipeline.Job
 	lastPipelineID int64
 	lastJobID      int64
-	runners        map[string]*store.Runner // by token hash
+	runnersMu      sync.Mutex
+	runners        map[string]cachedRunner // by token, reloaded from the store after runnerTTL
 
 	bcast logBroadcaster
 	bus   eventBus
@@ -174,7 +174,7 @@ func (b *logBroadcaster) close(jobID int64) {
 func New(o Options) (*Server, error) {
 	s := &Server{
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
-		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, runners: map[string]*store.Runner{},
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, runners: map[string]cachedRunner{},
 	}
 	switch key, err := o.Store.SigningKey(); {
 	case errors.Is(err, store.ErrNoSecretKey):
@@ -182,13 +182,6 @@ func New(o Options) (*Server, error) {
 		slog.Info(fmt.Sprintf("id_tokens are disabled: %v", err))
 	default:
 		s.signer, s.kid = key, thumbprint(&key.PublicKey)
-	}
-	rs, err := o.Store.Runners()
-	if err != nil {
-		return nil, fmt.Errorf("loading runners: %w", err)
-	}
-	for _, r := range rs {
-		s.runners[r.TokenHash] = r
 	}
 	ps, err := o.Store.Load()
 	if err != nil {
@@ -232,7 +225,7 @@ func New(o Options) (*Server, error) {
 		s.advance(p)
 	}
 	s.mu.Unlock()
-	slog.Info(fmt.Sprintf("loaded %d pipelines, %d jobs, %d runners", len(ps), len(s.jobs), len(s.runners)))
+	slog.Info(fmt.Sprintf("loaded %d pipelines, %d jobs", len(ps), len(s.jobs)))
 	return s, nil
 }
 
@@ -650,46 +643,33 @@ func (s *Server) FailLostJobs() {
 
 // CreateRunner registers a runner and returns it with its token, which is not stored.
 func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error) {
-	token := "glrt-" + randToken() // the prefix makes gitlab-runner register use the authentication token flow
-	r := &store.Runner{Name: name, TokenHash: hashToken(token), Tags: tags, RunUntagged: runUntagged, Created: time.Now()}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.store.InsertRunner(r); err != nil {
+	r, token, err := s.store.CreateRunner(name, tags, runUntagged)
+	if err != nil {
 		return store.Runner{}, "", err
 	}
-	s.runners[r.TokenHash] = r
 	slog.Info(fmt.Sprintf("runner %d (%s) created", r.ID, r.Name))
 	return *r, token, nil
 }
 
 // DeleteRunner removes a runner; it gets 403 on its next request. Jobs it is running keep their job tokens.
 func (s *Server) DeleteRunner(id int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for h, r := range s.runners {
-		if r.ID == id {
-			if err := s.store.DeleteRunner(id); err != nil {
-				return err
-			}
-			delete(s.runners, h)
-			slog.Info(fmt.Sprintf("runner %d (%s) deleted", r.ID, r.Name))
-			return nil
+	// Already gone, e.g. deleted from the command line while its token was still cached.
+	if err := s.store.DeleteRunner(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	s.runnersMu.Lock()
+	defer s.runnersMu.Unlock()
+	for t, c := range s.runners {
+		if c.ID == id {
+			delete(s.runners, t)
 		}
 	}
+	slog.Info(fmt.Sprintf("runner %d deleted", id))
 	return nil
 }
 
-// ReadRunners gives fn the registered runners, oldest first. fn must not keep them.
-func (s *Server) ReadRunners(fn func([]*store.Runner)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rs := make([]*store.Runner, 0, len(s.runners))
-	for _, r := range s.runners {
-		rs = append(rs, r)
-	}
-	slices.SortFunc(rs, func(a, b *store.Runner) int { return int(a.ID - b.ID) })
-	fn(rs)
-}
+// Runners returns the registered runners, oldest first.
+func (s *Server) Runners() ([]*store.Runner, error) { return s.store.Runners() }
 
 // SubscribeTrace returns a channel that is signaled when new log data arrives for jobID
 // and closed when the job ends. The caller must invoke the returned cancel func when done.
@@ -704,11 +684,6 @@ func (s *Server) SubscribeEvents() (<-chan Event, func()) {
 
 // PublicURL is where runners and browsers reach this server.
 func (s *Server) PublicURL() string { return s.publicURL }
-
-func hashToken(t string) string {
-	h := sha256.Sum256([]byte(t))
-	return hex.EncodeToString(h[:])
-}
 
 func (s *Server) pipelineURL(p *pipeline.Pipeline) string {
 	return fmt.Sprintf("%s/pipelines/%d", s.publicURL, p.ID)
