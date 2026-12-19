@@ -9,7 +9,7 @@ import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import { active, ago, clock, fromNow, long, stamp, words } from '../format.ts';
-import { ansi, flattenSteps, parseSteps } from '../log.ts';
+import { ansi, base64Bytes, flattenSteps, parseSteps } from '../log.ts';
 import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
@@ -155,15 +155,16 @@ function startSSE() {
   if (typeof EventSource === 'undefined') return; // fallback: polling handles it
   const src = new EventSource(`/api/v1/jobs/${id}/trace/stream`);
   es = src;
+  const decoder = new TextDecoder(); // streaming: a UTF-8 character may be split between chunks
 
   src.onmessage = (ev) => {
     try {
       const { offset, chunk } = JSON.parse(ev.data) as { offset: number; chunk: string };
-      const bytes = atob(chunk);
+      const bytes = base64Bytes(chunk);
       // Only append if this chunk follows our current window end (guard against overlap).
       if (offset <= winEnd) {
         const overlap = winEnd - offset;
-        const content = bytes.slice(overlap);
+        const content = decoder.decode(bytes.subarray(overlap), { stream: true });
         if (content) {
           const follow = atBottom();
           appendContent(content, offset + bytes.length, totalSize || offset + bytes.length);

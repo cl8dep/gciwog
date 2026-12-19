@@ -83,3 +83,9 @@ export function ansi(s: string): Segment[] {
   if (last < s.length) out.push({ text: s.slice(last), cls: cls() });
   return out;
 }
+
+// base64Bytes decodes a base64 chunk of the log to its bytes; atob alone gives one character per
+// byte, which turns UTF-8 such as box drawing into mojibake.
+export function base64Bytes(b64: string): Uint8Array {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
