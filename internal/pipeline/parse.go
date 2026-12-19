@@ -41,10 +41,10 @@ func (l *lines) UnmarshalYAML(n *yaml.Node) error {
 var (
 	topKeys = []string{"stages", "variables", "workflow", "default", "image", "services", "cache", "before_script", "after_script"}
 	jobKeys = []string{"stage", "image", "services", "before_script", "script", "after_script", "variables", "tags",
-		"rules", "only", "except", "when", "start_in", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
+		"rules", "only", "except", "when", "start_in", "manual_confirmation", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
 		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group", "id_tokens"}
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
-	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "allow_failure", "needs",
+	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "manual_confirmation", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
 	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "retry", "interruptible", "id_tokens"}
 )
@@ -257,6 +257,21 @@ type ciJob struct {
 	Interruptible bool           `yaml:"interruptible"`
 	Release       any            `yaml:"release"`
 	ResourceGroup string         `yaml:"resource_group"`
+}
+
+// manualConfirmation reads the job's manual_confirmation message. It is kept literal: GitLab does not say it is expanded.
+func manualConfirmation(n *yaml.Node) (string, error) {
+	v := mapGet(n, "manual_confirmation")
+	if v == nil {
+		return "", nil
+	}
+	for v.Kind == yaml.AliasNode {
+		v = v.Alias
+	}
+	if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
+		return "", fmt.Errorf("line %d: manual_confirmation must be a string", v.Line)
+	}
+	return v.Value, nil
 }
 
 // autoCancel reads workflow:auto_cancel (or a workflow rule's) over what ac already holds.
@@ -482,6 +497,10 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 	if bad := unsupported(n, keys); len(bad) > 0 {
 		return nil, supportedErr("", bad, keys)
 	}
+	confirm, err := manualConfirmation(n)
+	if err != nil {
+		return nil, err
+	}
 	var c ciJob
 	if err := n.Decode(&c); err != nil {
 		return nil, err
@@ -554,6 +573,9 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 		return nil, fmt.Errorf("artifacts: %w", err)
 	}
 	j.Spec.Interruptible = c.Interruptible
+	if when == Manual { // GitLab ignores the message on any other job
+		j.Spec.ManualConfirmation = confirm
+	}
 	j.Spec.ResourceGroup = c.ResourceGroup
 	if c.Timeout != "" {
 		if j.Spec.Timeout, err = Seconds(c.Timeout); err != nil {
@@ -574,9 +596,12 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 		}
 		j.Needs = []Need{}
 		for _, x := range ns.Content {
-			nd, err := need(x)
+			nd, err := need(x, all)
 			if err != nil {
 				return nil, fmt.Errorf("needs: %w", err)
+			}
+			if trigger && nd.Pipeline != 0 {
+				return nil, fmt.Errorf("needs: pipeline cannot be used in a trigger job")
 			}
 			j.Needs = append(j.Needs, nd)
 		}
@@ -1066,14 +1091,14 @@ func coverageReport(v any) (string, []string, error) {
 	return format, paths, nil
 }
 
-func need(x *yaml.Node) (Need, error) {
+func need(x *yaml.Node, vars map[string]string) (Need, error) {
 	n := Need{Artifacts: true}
 	switch x.Kind {
 	case yaml.ScalarNode:
 		n.Job = x.Value
 		return n, nil
 	case yaml.MappingNode:
-		keys := []string{"job", "artifacts", "optional", "parallel"}
+		keys := []string{"pipeline", "job", "artifacts", "optional", "parallel"}
 		if bad := unsupported(x, keys); len(bad) > 0 {
 			return Need{}, supportedErr("", bad, keys)
 		}
@@ -1097,6 +1122,19 @@ func need(x *yaml.Node) (Need, error) {
 		}
 		if n.Job == "" {
 			return Need{}, fmt.Errorf("job is required")
+		}
+		if p := mapGet(x, "pipeline"); p != nil {
+			if n.instances != nil {
+				return Need{}, fmt.Errorf("pipeline cannot be used with parallel")
+			}
+			id, err := strconv.ParseInt(expand(p.Value, vars), 10, 64)
+			if err != nil || id <= 0 {
+				return Need{}, fmt.Errorf("pipeline %q is not a pipeline ID", expand(p.Value, vars))
+			}
+			if id == pipelineID(vars) {
+				return Need{}, fmt.Errorf("pipeline cannot be the current pipeline; use needs:job")
+			}
+			n.Pipeline = id
 		}
 		return n, nil
 	}
@@ -1195,6 +1233,10 @@ func checkNeeds(jobs []*Job) error {
 		if j.Needs != nil {
 			kept := []Need{}
 			for _, n := range j.Needs {
+				if n.Pipeline != 0 {
+					kept = append(kept, n) // another pipeline: the coordinator resolves it
+					continue
+				}
 				names := resolve(n.Job, n.instances)
 				found := len(names) > 0
 				for _, name := range names {
@@ -1235,6 +1277,9 @@ func checkNeeds(jobs []*Job) error {
 		}
 		state[j.Name] = 1
 		for _, n := range j.Needs {
+			if n.Pipeline != 0 {
+				continue
+			}
 			if err := visit(byName[n.Job]); err != nil {
 				return err
 			}
@@ -1292,3 +1337,9 @@ func idTokensSpec(n *yaml.Node) (map[string][]string, error) {
 var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func validVarName(s string) bool { return varName.MatchString(s) }
+
+// pipelineID is the CI_PIPELINE_ID in vars, 0 while the pipeline has none yet.
+func pipelineID(vars map[string]string) int64 {
+	id, _ := strconv.ParseInt(vars["CI_PIPELINE_ID"], 10, 64)
+	return id
+}

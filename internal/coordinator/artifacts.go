@@ -1,7 +1,6 @@
 package coordinator
 
 import (
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -144,7 +143,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		io.WriteString(w, "{}")
 	})
 
-	// A running job of the same pipeline downloads the archive of a job it depends on.
+	// A running job downloads the archive of a job it depends on: in its pipeline, or a needs:pipeline:job target.
 	rt.GET("/jobs/:id/artifacts", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request
@@ -154,8 +153,8 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		j := s.jobs[id]
 		allowed := false
 		if j != nil {
-			for _, o := range j.Pipeline.Jobs {
-				allowed = allowed || (subtle.ConstantTimeCompare([]byte(o.Token), []byte(token)) == 1 && o.State == pipeline.Running)
+			if o := s.tokens[token]; o != nil && token != "" {
+				allowed = o.State == pipeline.Running && s.mayDownload(o, j)
 			}
 		}
 		s.mu.Unlock()

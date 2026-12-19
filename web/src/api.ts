@@ -14,7 +14,7 @@ export interface Pipeline {
   fork?: string; approval?: 'waiting' | 'approved'
 }
 export interface Job {
-  id: number; name: string; stage: string; status: string; when: string; allow_failure: boolean; image?: string
+  id: number; name: string; stage: string; status: string; when: string; allow_failure: boolean; image?: string; manual_confirmation?: string
   started?: string; finished?: string; run_at?: string; duration: number; failure_reason?: string; retried?: boolean
   downstream?: PipelineRef; pipeline_id: number
 }

@@ -67,7 +67,8 @@ func (j *Job) Warning() bool {
 type Need struct {
 	Job       string     `json:"job"`
 	Artifacts bool       `json:"artifacts"`
-	Optional  bool       `json:"-"`
+	Optional  bool       `json:"optional,omitempty"`
+	Pipeline  int64      `json:"pipeline,omitempty"` // needs:pipeline:job, a pipeline of the same parent-child hierarchy; 0 for the job's own pipeline
 	instances [][]string // needs:parallel:matrix values, expanded to job names while parsing
 }
 
@@ -89,22 +90,23 @@ type Trigger struct {
 
 // Spec is the part of a job that goes to the runner as is.
 type Spec struct {
-	Image          map[string]any      `json:"image"`
-	Services       []map[string]any    `json:"services"`
-	Cache          []map[string]any    `json:"cache"`
-	Artifacts      []map[string]any    `json:"artifacts"`
-	Timeout        int                 `json:"timeout"`      // seconds
-	Dependencies   []string            `json:"dependencies"` // nil: every earlier job, or the needs
-	Environment    string              `json:"environment"`
-	Retry          *Retry              `json:"retry,omitempty"`
-	AllowExitCodes []int               `json:"allow_exit_codes,omitempty"`
-	Trigger        *Trigger            `json:"trigger,omitempty"`
-	StartIn        int                 `json:"start_in,omitempty"` // seconds, for when: delayed
-	Interruptible  bool                `json:"interruptible,omitempty"`
-	Release        *forge.Release      `json:"release,omitempty"`
-	ResourceGroup  string              `json:"resource_group,omitempty"`
-	Raw            []string            `json:"raw,omitempty"`       // variables with expand: false, sent unexpanded
-	IDTokens       map[string][]string `json:"id_tokens,omitempty"` // variable name: audiences of its OIDC token
+	Image              map[string]any      `json:"image"`
+	Services           []map[string]any    `json:"services"`
+	Cache              []map[string]any    `json:"cache"`
+	Artifacts          []map[string]any    `json:"artifacts"`
+	Timeout            int                 `json:"timeout"`      // seconds
+	Dependencies       []string            `json:"dependencies"` // nil: every earlier job, or the needs
+	Environment        string              `json:"environment"`
+	Retry              *Retry              `json:"retry,omitempty"`
+	AllowExitCodes     []int               `json:"allow_exit_codes,omitempty"`
+	Trigger            *Trigger            `json:"trigger,omitempty"`
+	StartIn            int                 `json:"start_in,omitempty"`            // seconds, for when: delayed
+	ManualConfirmation string              `json:"manual_confirmation,omitempty"` // asked before a manual job is played
+	Interruptible      bool                `json:"interruptible,omitempty"`
+	Release            *forge.Release      `json:"release,omitempty"`
+	ResourceGroup      string              `json:"resource_group,omitempty"`
+	Raw                []string            `json:"raw,omitempty"`       // variables with expand: false, sent unexpanded
+	IDTokens           map[string][]string `json:"id_tokens,omitempty"` // variable name: audiences of its OIDC token
 }
 
 // Apply sets the pipeline's jobs and workflow settings from c.

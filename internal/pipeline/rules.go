@@ -94,6 +94,16 @@ var varRef = regexp.MustCompile(`\$\$|\$\{(\w+)\}|\$(\w+)`)
 // Expand is expand for the coordinator, which expands id_tokens audiences with the job's variables.
 func Expand(s string, vars map[string]string) string { return expand(s, vars) }
 
+// ExpandKnown replaces only the references vars defines, once: unknown ones and $$ stay as written, for the job that gets the value to resolve.
+func ExpandKnown(s string, vars map[string]string) string {
+	return varRef.ReplaceAllStringFunc(s, func(m string) string {
+		if v, ok := vars[strings.Trim(m, "${}")]; ok && m != "$$" {
+			return v
+		}
+		return m
+	})
+}
+
 // expand replaces $VAR and ${VAR} with their values, which may refer to other variables.
 func expand(s string, vars map[string]string) string {
 	for range 10 {
