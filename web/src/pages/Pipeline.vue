@@ -26,6 +26,7 @@ const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
 const terraformReport = ref<Record<string, unknown> | null>(null);
 
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
+const vulnShown = ref(200);
 const vulnerabilities = ref<(Vulnerability & { job: string })[] | null>(null);
 
 // Aggregate per-job stats for the Jobs table
@@ -313,15 +314,18 @@ async function act(path: string) {
               <th role="columnheader"><div>Image</div></th>
             </tr></thead>
             <tbody role="rowgroup">
-              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row">
+              <tr v-for="(v, i) in vulnerabilities.slice(0, vulnShown)" :key="i" role="row">
                 <td role="cell" data-label="Severity"><div class="gl-capitalize">{{ v.severity.toLowerCase() }}</div></td>
                 <td role="cell" data-label="Vulnerability"><div :title="v.description">{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
-                <td role="cell" data-label="Package"><div>{{ v.package }}<span v-if="v.version" class="gl-text-subtle"> {{ v.version }}</span></div></td>
+                <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
                 <td role="cell" data-label="Image"><div class="gl-font-monospace">{{ v.image }}</div></td>
               </tr>
             </tbody>
           </table>
+          <button v-if="vulnShown < vulnerabilities.length" type="button" class="btn gl-button btn-default btn-md" @click="vulnShown += 200">
+            <span class="gl-button-text">Show more ({{ vulnerabilities.length - vulnShown }} remaining)</span>
+          </button>
         </div>
 
         <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">

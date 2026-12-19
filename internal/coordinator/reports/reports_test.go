@@ -133,3 +133,14 @@ func TestContainerScanningEmpty(t *testing.T) {
 		t.Errorf("want none, got %v", vs)
 	}
 }
+
+func TestContainerScanningNameFallback(t *testing.T) {
+	input := `{"vulnerabilities":[{"severity":"Low","description":"\n  first line\nsecond"}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := data.([]any)[0].(map[string]any)["name"]; got != "first line" {
+		t.Errorf("name = %v", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"strings"
 )
 
 // Parser parses a report artifact and returns a JSON-serializable value.
@@ -227,8 +228,11 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
 	for _, v := range doc.Vulnerabilities {
 		x := Vulnerability{
-			Severity: v.Severity, Name: v.Name, Description: v.Description, Image: v.Location.Image,
+			Severity: v.Severity, Name: v.Name, Description: truncate(v.Description, 500), Image: v.Location.Image,
 			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+		}
+		if x.Name == "" { // name is optional in the schema and trivy omits it
+			x.Name = truncate(firstLine(v.Description), 120)
 		}
 		for _, id := range v.Identifiers {
 			if id.Type == "cve" {
@@ -246,6 +250,22 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 	var res any
 	err = json.Unmarshal(b, &res)
 	return res, err
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
 }
 
 func firstNonEmpty(a, b string) string {
