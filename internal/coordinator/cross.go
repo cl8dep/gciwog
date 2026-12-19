@@ -47,7 +47,11 @@ func (s *Server) checkCross(p *pipeline.Pipeline) error {
 }
 
 // crossDeps are the jobs of other pipelines whose artifacts j downloads, or why it cannot start. Call it with the lock held.
+// A cross-pipeline need must already be a success: unlike needs in the same pipeline, the job does not wait for it, as in GitLab.
 func (s *Server) crossDeps(j *pipeline.Job) ([]*pipeline.Job, error) {
+	if j.Spec.Dependencies != nil {
+		return nil, nil // dependencies: picks the jobs to download from and wins over needs, as for same-pipeline needs
+	}
 	var out []*pipeline.Job
 	for _, n := range j.Needs {
 		if n.Project != "" {
