@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch, watchEffect } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
 import Markdown from '../components/Markdown.vue';
@@ -29,9 +29,30 @@ const junitReports = ref<Record<string, JUnitSuite[]> | null>(null);
 const terraformReport = ref<Record<string, unknown> | null>(null);
 
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
+const rank = (sev: string) => { const i = severityRank.indexOf(sev.toLowerCase()); return i < 0 ? severityRank.length : i; };
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string })[]>([]);
 const selectedVuln = ref<Vulnerability | null>(null);
+const vulnDialog = ref<HTMLElement>();
+let vulnOpener: HTMLElement | null = null;
+function openVuln(v: Vulnerability, e: Event) {
+  vulnOpener = e.currentTarget as HTMLElement;
+  selectedVuln.value = v;
+  nextTick(() => vulnDialog.value?.focus());
+}
+function closeVuln() {
+  selectedVuln.value = null;
+  vulnOpener?.focus();
+}
+// Severities outside GitLab's list count as unknown so the header adds up to the total.
+const vulnCounts = computed(() => {
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(vulnTotals.value.counts)) {
+    const key = severityRank.includes(k) ? k : 'unknown';
+    out[key] = (out[key] ?? 0) + n;
+  }
+  return out;
+});
 const safeUrl = (u?: string) => !!u && /^https?:\/\//i.test(u);
 const hasVulnReport = ref(false);
 
@@ -112,16 +133,21 @@ useEvents('job', (data) => {
   if (['success', 'failed', 'canceled'].includes(ev.status)) loadReports(p.value.id);
 });
 
-// Reports are fetched on load and again whenever a job of the pipeline finishes; missing ones are ignored
+// Reports are fetched on load and again whenever a job of the pipeline finishes.
+// Only the latest call applies its results, and a failed refetch keeps what is already shown.
+let reportSeq = 0;
 async function loadReports(pid: number) {
+  const seq = ++reportSeq;
   try {
     const data = await get<Record<string, JUnitSuite[]>>(`/pipelines/${pid}/report/junit`);
+    if (seq !== reportSeq) return;
     junitReports.value = data;
   } catch {
-    junitReports.value = {};
+    if (seq === reportSeq && junitReports.value === null) junitReports.value = {};
   }
   try {
     const data = await get<Record<string, Record<string, unknown>>>(`/pipelines/${pid}/report/terraform`);
+    if (seq !== reportSeq) return;
     // API returns { jobId: plan }; show the last job's plan
     const plans = Object.values(data);
     terraformReport.value = plans.length ? plans[plans.length - 1] : null;
@@ -130,17 +156,19 @@ async function loadReports(pid: number) {
   }
   try {
     const data = await get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/container_scanning`);
+    if (seq !== reportSeq) return;
     const reports = Object.values(data);
     hasVulnReport.value = reports.length > 0;
-    vulnTotals.value = { total: 0, counts: {} };
+    const totals = { total: 0, counts: {} as Record<string, number> };
     for (const r of reports) {
-      vulnTotals.value.total += r.total;
-      for (const [k, n] of Object.entries(r.counts)) vulnTotals.value.counts[k] = (vulnTotals.value.counts[k] ?? 0) + n;
+      totals.total += r.total;
+      for (const [k, n] of Object.entries(r.counts)) totals.counts[k] = (totals.counts[k] ?? 0) + n;
     }
+    vulnTotals.value = totals;
     const jobName = (jid: string) => p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
     vulnerabilities.value = Object.entries(data)
       .flatMap(([jid, r]) => r.vulnerabilities.map((v) => ({ ...v, job: jobName(jid) })))
-      .sort((a, b) => severityRank.indexOf(a.severity.toLowerCase()) - severityRank.indexOf(b.severity.toLowerCase()));
+      .sort((a, b) => rank(a.severity) - rank(b.severity));
   } catch {
     // no container scanning report for this pipeline
   }
@@ -337,7 +365,7 @@ async function act(path: string) {
           </div>
           <template v-else>
           <p class="gl-mb-4 gl-text-subtle">
-            <span v-for="sev in severityRank.filter((k) => vulnTotals.counts[k])" :key="sev" class="gl-mr-4 gl-capitalize"><strong>{{ vulnTotals.counts[sev] }}</strong> {{ sev }}</span>
+            <span v-for="sev in severityRank.filter((k) => vulnCounts[k])" :key="sev" class="gl-mr-4 gl-capitalize"><strong>{{ vulnCounts[sev] }}</strong> {{ sev }}</span>
             <span v-if="vulnerabilities.length < vulnTotals.total">Showing {{ vulnerabilities.length }} of {{ vulnTotals.total }}</span>
           </p>
           <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
@@ -349,9 +377,9 @@ async function act(path: string) {
               <th role="columnheader"><div>Image</div></th>
             </tr></thead>
             <tbody role="rowgroup">
-              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row" class="gl-cursor-pointer hover:gl-bg-subtle" @click="selectedVuln = v">
+              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row" tabindex="0" class="gl-cursor-pointer hover:gl-bg-subtle" @click="openVuln(v, $event)" @keydown.enter="openVuln(v, $event)">
                 <td role="cell" data-label="Severity"><div class="gl-capitalize">{{ v.severity.toLowerCase() }}</div></td>
-                <td role="cell" data-label="Vulnerability"><div :title="v.description">{{ v.name }}</div></td>
+                <td role="cell" data-label="Vulnerability"><div>{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
                 <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
                 <td role="cell" data-label="Image"><div class="gl-font-monospace">{{ v.image }}</div></td>
@@ -451,11 +479,11 @@ async function act(path: string) {
           </div>
         </div>
       </div>
-      <div v-if="selectedVuln" class="gl-modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center" @click.self="selectedVuln = null">
-        <div class="gl-modal gl-card" style="min-width:400px;max-width:720px;width:90%;max-height:90vh;overflow:auto;background:#fff;border-radius:4px;padding:1.5rem">
+      <div v-if="selectedVuln" class="gl-modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center" @click.self="closeVuln()" @keydown.esc="closeVuln()">
+        <div ref="vulnDialog" role="dialog" aria-modal="true" aria-labelledby="vuln-title" tabindex="-1" class="gl-modal gl-card gl-bg-default" style="min-width:400px;max-width:720px;width:90%;max-height:90vh;overflow:auto;border-radius:4px;padding:1.5rem;outline:none">
           <div class="gl-flex gl-justify-between gl-items-start gl-mb-4">
-            <h3 class="gl-m-0 gl-text-md gl-font-bold gl-break-all">{{ selectedVuln.name }}</h3>
-            <button type="button" class="btn gl-button btn-default btn-sm btn-icon gl-ml-4" @click="selectedVuln = null">
+            <h3 id="vuln-title" class="gl-m-0 gl-text-md gl-font-bold gl-break-all">{{ selectedVuln.name }}</h3>
+            <button type="button" class="btn gl-button btn-default btn-sm btn-icon gl-ml-4" aria-label="Close" @click="closeVuln()">
               <Icon name="close" cls="s16 gl-fill-current gl-button-icon" />
             </button>
           </div>
@@ -503,7 +531,7 @@ async function act(path: string) {
             </tr>
           </table>
           <div class="gl-flex gl-justify-end">
-            <button type="button" class="btn gl-button btn-confirm btn-md" @click="selectedVuln = null">
+            <button type="button" class="btn gl-button btn-confirm btn-md" @click="closeVuln()">
               <span class="gl-button-text">Close</span>
             </button>
           </div>
