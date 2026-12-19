@@ -298,6 +298,12 @@ func TestPullRequests(t *testing.T) {
 	if ev, err := f.ParseWebhook(signed(pr("opened", "mallory/app"), "pull_request")); err != nil || ev == nil || ev.Fork != "mallory/app" || ev.Repo != "acme/app" {
 		t.Errorf("fork: %+v %v", ev, err)
 	}
+	// An AGit pull request (git push origin HEAD:refs/for/main/topic) needs no write access, so it
+	// counts as a fork's although its head is the base repository.
+	agit := strings.Replace(pr("opened", "acme/app"), `"is_draft":true,`, `"is_draft":true,"flow":1,`, 1)
+	if ev, err := f.ParseWebhook(signed(agit, "pull_request")); err != nil || ev == nil || ev.Fork != "acme/app" {
+		t.Errorf("AGit: %+v %v", ev, err)
+	}
 	if open, err := f.OpenMergeRequests(forge.Event{Repo: "acme/app", Ref: "feature"}); err != nil || !reflect.DeepEqual(open, []int{3, 5}) {
 		t.Fatalf("open merge requests: %v %v", open, err)
 	}
