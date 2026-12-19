@@ -360,7 +360,13 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 			if s.store.AppendTrace(j.ID, len(j.Trace), msg) == nil {
 				j.Trace = append(j.Trace, msg...)
 			}
-			changed := s.finish(j, pipeline.Failed, "api_failure", 0)
+			var changed []change
+			switch j.State {
+			case pipeline.Running:
+				changed = s.finish(j, pipeline.Failed, "api_failure", 0)
+			case pipeline.Canceling: // canceled while the clone URL was being made
+				changed = s.finish(j, pipeline.Canceled, "", 0)
+			}
 			s.mu.Unlock()
 			s.reportAll(changed)
 			w.WriteHeader(http.StatusNoContent)
