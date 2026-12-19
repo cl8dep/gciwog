@@ -2,7 +2,6 @@ package store
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"time"
@@ -23,7 +22,9 @@ type TriggerToken struct {
 // CreateTriggerToken makes a token for a repository and returns it with the token, which is not stored.
 func (s *Store) CreateTriggerToken(forge, org, repo, description string) (*TriggerToken, string, error) {
 	b := make([]byte, 16)
-	rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return nil, "", err
+	}
 	token := "glptt-" + hex.EncodeToString(b)
 	t := &TriggerToken{Forge: forge, Org: org, Repo: repo, Description: description, TokenHash: hashToken(token), Created: time.Now()}
 	if err := s.db.Create(t).Error; err != nil {
@@ -47,20 +48,21 @@ func (s *Store) DeleteTriggerToken(id int64, forge, org, repo string) error {
 	return res.Error
 }
 
-// TriggerTokenByToken returns the token row for token and marks it used, or nil when no token matches.
+// TriggerTokenByToken returns the token row for token, or nil when no token matches. The row is found by the
+// sha256 of a 128-bit random token, so the lookup reveals nothing a guesser can use.
 func (s *Store) TriggerTokenByToken(token string) (*TriggerToken, error) {
 	var t TriggerToken
-	h := hashToken(token)
-	err := s.db.Where("token_hash = ?", h).First(&t).Error
+	err := s.db.Where("token_hash = ?", hashToken(token)).First(&t).Error
 	if errors.Is(err, ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if subtle.ConstantTimeCompare([]byte(h), []byte(t.TokenHash)) != 1 {
-		return nil, nil
-	}
-	t.LastUsed = time.Now()
-	return &t, s.db.Model(&t).Select("LastUsed").Updates(&t).Error
+	return &t, nil
+}
+
+// TouchTriggerToken records that the token started a pipeline.
+func (s *Store) TouchTriggerToken(id int64) error {
+	return s.db.Model(&TriggerToken{ID: id}).Select("LastUsed").Updates(&TriggerToken{LastUsed: time.Now()}).Error
 }

@@ -49,10 +49,25 @@ func TestTriggerPipeline(t *testing.T) {
 		}
 	}
 	// The token does not travel in the query string, where a request log would keep it.
-	resp, _ := http.Post(e.url+"/api/v1/trigger/pipeline?token="+tok.Token, "application/x-www-form-urlencoded", nil)
+	resp, err := http.Post(e.url+"/api/v1/trigger/pipeline?token="+tok.Token, "application/x-www-form-urlencoded", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("token in the query: %d", resp.StatusCode)
+	}
+	if got := post(url.Values{"token": {tok.Token}, "pad": {strings.Repeat("x", 2<<20)}}); got != http.StatusRequestEntityTooLarge {
+		t.Errorf("huge body: %d", got)
+	}
+	// Refused requests do not count as use.
+	var before []api.Trigger
+	e.do(nil, "GET", "/api/v1/triggers?forge=fake&org=acme&repo=app", "", &before)
+	if len(before) != 1 || before[0].LastUsed != nil {
+		t.Errorf("refused requests marked the token used: %+v", before)
+	}
+	if resp := e.do(nil, "POST", "/api/v1/triggers?forge=fake&org=acme&repo=ghost", `{}`, nil); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("token for an unregistered repository: %d", resp.StatusCode)
 	}
 
 	if got := post(url.Values{"token": {tok.Token}, "variables[ENV]": {"production"}}); got != http.StatusCreated {
@@ -68,6 +83,9 @@ func TestTriggerPipeline(t *testing.T) {
 	names := map[string]bool{}
 	for _, j := range d.Jobs {
 		names[j.Name] = true
+	}
+	if d.Author == nil || d.Author.Name != "trigger: deploy hook" {
+		t.Errorf("author: %+v", d.Author)
 	}
 	if !names["job"] || !names["trig"] || names["web_only"] {
 		t.Errorf("jobs for source trigger: %v", names)

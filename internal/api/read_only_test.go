@@ -73,7 +73,12 @@ func TestReadOnly(t *testing.T) {
 	if d.Status == "canceled" {
 		t.Error("the cancel went through")
 	}
-	if resp, err := http.PostForm(e.url+"/api/v1/trigger/pipeline", url.Values{"token": {"glptt-x"}}); err != nil || resp.StatusCode != http.StatusForbidden {
-		t.Errorf("trigger on a read-only instance: %v %v", resp, err)
+	resp, err := http.PostForm(e.url+"/api/v1/trigger/pipeline", url.Values{"token": {"glptt-x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("trigger on a read-only instance: %d", resp.StatusCode)
 	}
 }

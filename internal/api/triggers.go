@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -88,6 +90,10 @@ func (s *server) createTrigger(c *gin.Context) {
 		fail(c, http.StatusBadRequest, err.Error())
 		return
 	}
+	if _, err := s.store.GetRepo(q.Forge, q.Org, q.Repo); err != nil {
+		respond(c, err)
+		return
+	}
 	var body Trigger
 	if err := c.ShouldBindJSON(&body); err != nil {
 		fail(c, http.StatusBadRequest, err.Error())
@@ -152,6 +158,15 @@ func (s *server) trigger(readOnly bool) gin.HandlerFunc {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+		if err := c.Request.ParseForm(); err != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(err, &tooBig) {
+				fail(c, http.StatusRequestEntityTooLarge, "request body too large")
+			} else {
+				fail(c, http.StatusBadRequest, err.Error())
+			}
+			return
+		}
 		token := c.PostForm("token")
 		t, err := s.store.TriggerTokenByToken(token)
 		switch {
@@ -169,10 +184,13 @@ func (s *server) trigger(readOnly bool) gin.HandlerFunc {
 			}
 		}
 		tag, _ := strconv.ParseBool(c.PostForm("tag"))
-		pid, err := s.ctl.Trigger(t.Forge, t.Org+"/"+t.Repo, c.PostForm("ref"), tag, vars)
+		pid, err := s.ctl.Trigger(t.Forge, t.Org+"/"+t.Repo, c.PostForm("ref"), tag, vars, t.Description)
 		if err != nil {
 			runFail(c, err)
 			return
+		}
+		if err := s.store.TouchTriggerToken(t.ID); err != nil {
+			slog.Warn("trigger token last used: " + err.Error())
 		}
 		c.JSON(http.StatusCreated, PipelineRef{ID: pid, Repo: t.Org + "/" + t.Repo})
 	}

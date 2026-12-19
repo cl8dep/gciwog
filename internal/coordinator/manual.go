@@ -58,9 +58,14 @@ func (s *Server) RunPipeline(forgeName, repo, ref string, tag bool, vars map[str
 	return s.run("web", forgeName, repo, ref, tag, vars, author)
 }
 
-// Trigger starts a pipeline like RunPipeline, with CI_PIPELINE_SOURCE=trigger, for a trigger token.
-func (s *Server) Trigger(forgeName, repo, ref string, tag bool, vars map[string]string) (int64, error) {
-	return s.run("trigger", forgeName, repo, ref, tag, vars, nil)
+// Trigger starts a pipeline like RunPipeline, with CI_PIPELINE_SOURCE=trigger, for a trigger token. Its author is
+// named after the token and has no login, so needs:project from it is denied when sign in is configured.
+func (s *Server) Trigger(forgeName, repo, ref string, tag bool, vars map[string]string, token string) (int64, error) {
+	name := "trigger"
+	if token != "" {
+		name += ": " + token
+	}
+	return s.run("trigger", forgeName, repo, ref, tag, vars, &forge.Author{Name: name})
 }
 
 func (s *Server) run(source, forgeName, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error) {
