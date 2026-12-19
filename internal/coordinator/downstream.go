@@ -143,7 +143,7 @@ func (s *Server) startTrigger(j *pipeline.Job) change {
 // or the pipeline of another project. With strategy: depend the job then waits for it.
 func (s *Server) runTrigger(j *pipeline.Job) {
 	s.mu.Lock()
-	parent, t := j.Pipeline, *j.Spec.Trigger
+	parent, t, actor := j.Pipeline, *j.Spec.Trigger, j.Actor
 	vars := map[string]string{}
 	if t.ForwardPipeline {
 		for k, v := range parent.Variables {
@@ -193,7 +193,11 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 				return errors.New("trigger:project needs a forge")
 			}
 			// Same message whether the project is missing or off limits, so it does not tell who has access.
-			if err := s.readDenied(parent.ForgeName, parent.Event.Repo, parent.Event.Author, parent.Trusted(), t.Project, "start other projects' pipelines"); err != nil {
+			who := parent.Event.Author
+			if actor != nil {
+				who = actor // a trigger played by hand runs with the access of whoever played it
+			}
+			if err := s.readDenied(parent.ForgeName, parent.Event.Repo, who, actor != nil, parent.Trusted(), t.Project, "start other projects' pipelines"); err != nil {
 				return err
 			}
 			child.Source = "pipeline"
@@ -201,7 +205,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 			if err != nil {
 				return fmt.Errorf("project %s: %w", t.Project, err)
 			}
-			ev.Author = parent.Event.Author // whoever triggered the parent triggers this one too, as in GitLab
+			ev.Author = who // whoever triggered the parent triggers this one too, as in GitLab
 			child.Event, child.CloneURL = ev, ""
 			if data, err = parent.Forge.ReadFile(ev, ConfigPath); err != nil {
 				return fmt.Errorf("project %s: %s: %w", t.Project, ConfigPath, err)
@@ -365,13 +369,13 @@ func autoRetry(j *pipeline.Job) bool {
 	return len(r.ExitCodes) == 0 || slices.Contains(r.ExitCodes, j.ExitCode)
 }
 
-// retry replaces a finished job with a new attempt right after it. Call it with the lock held.
-func (s *Server) retry(j *pipeline.Job) (*pipeline.Job, error) {
+// retry replaces a finished job with a new attempt right after it, run on behalf of actor (nil: the pipeline author). Call it with the lock held.
+func (s *Server) retry(j *pipeline.Job, actor *forge.Author) (*pipeline.Job, error) {
 	n := &pipeline.Job{
 		ID: s.lastJobID + 1, Token: randToken(), Name: j.Name, Stage: j.Stage, Image: j.Image,
 		Script: j.Script, After: j.After, Variables: j.Variables, Tags: j.Tags, State: pipeline.Pending,
 		Pipeline: j.Pipeline, When: j.When, AllowFailure: j.AllowFailure, Needs: j.Needs, Spec: j.Spec,
-		Attempt: j.Attempt + 1, Seen: time.Now(),
+		Attempt: j.Attempt + 1, Seen: time.Now(), Actor: actor,
 	}
 	if err := s.store.InsertJob(n); err != nil {
 		return nil, err
@@ -395,12 +399,11 @@ func (s *Server) Retry(id int64, actor *forge.Author) error {
 		s.mu.Unlock()
 		return fmt.Errorf("job %d cannot be retried now", id)
 	}
-	n, err := s.retry(j)
+	n, err := s.retry(j, actor)
 	if err != nil {
 		s.mu.Unlock()
 		return err
 	}
-	n.Actor = actor
 	changed := []change{{n, pipeline.Pending}}
 	for _, o := range j.Pipeline.Current() {
 		if o.State == pipeline.Skipped {

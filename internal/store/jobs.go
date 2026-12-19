@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 )
 
@@ -43,6 +44,7 @@ type jobRow struct {
 	Artifacts    []pipeline.Artifact `gorm:"serializer:json;default:'null'"`
 	Attempt      int                 `gorm:"default:1"`
 	Retried      bool                `gorm:"default:false"`
+	Actor        *forge.Author       `gorm:"serializer:json;default:'null'"`
 }
 
 func (jobRow) TableName() string { return "jobs" }
@@ -54,14 +56,14 @@ func toJobRow(j *pipeline.Job) jobRow {
 		State: j.State, Started: j.Started, Finished: j.Finished, RunAt: j.RunAt,
 		FailureReason: j.FailureReason, ExitCode: j.ExitCode, LogExpired: j.LogExpired, RunnerID: j.RunnerID,
 		When: j.When, AllowFailure: j.AllowFailure, Needs: j.Needs, Spec: j.Spec, Artifacts: j.Artifacts,
-		Attempt: j.Attempt, Retried: j.Retried,
+		Attempt: j.Attempt, Retried: j.Retried, Actor: j.Actor,
 	}
 }
 
 // UpdateJob saves the fields that change while a job runs.
 func (s *Store) UpdateJob(j *pipeline.Job) error {
 	row := toJobRow(j)
-	return s.db.Model(&row).Select("State", "Started", "Finished", "RunAt", "FailureReason", "ExitCode", "LogExpired", "RunnerID", "Artifacts", "When", "Retried").Updates(&row).Error
+	return s.db.Model(&row).Select("State", "Started", "Finished", "RunAt", "FailureReason", "ExitCode", "LogExpired", "RunnerID", "Artifacts", "When", "Retried", "Actor").Updates(&row).Error
 }
 
 // InsertJob adds a job to a saved pipeline: a retry.
@@ -77,7 +79,7 @@ func (r *jobRow) job(p *pipeline.Pipeline) *pipeline.Job {
 		State: r.State, Started: r.Started, Finished: r.Finished, RunAt: r.RunAt, Pipeline: p,
 		FailureReason: r.FailureReason, ExitCode: r.ExitCode, LogExpired: r.LogExpired, RunnerID: r.RunnerID,
 		When: r.When, AllowFailure: r.AllowFailure, Needs: r.Needs, Spec: r.Spec, Artifacts: r.Artifacts,
-		Attempt: r.Attempt, Retried: r.Retried,
+		Attempt: r.Attempt, Retried: r.Retried, Actor: r.Actor,
 	}
 	if j.When == "" {
 		j.When = "on_success" // saved before when: existed

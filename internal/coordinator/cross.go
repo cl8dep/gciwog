@@ -123,7 +123,8 @@ func (s *Server) projectAccess(j *pipeline.Job) map[string]error {
 	s.mu.Lock()
 	p := j.Pipeline
 	own, forgeName, author, trusted := p.Event.Repo, p.ForgeName, p.Event.Author, p.Trusted()
-	if j.Actor != nil {
+	actor := j.Actor != nil
+	if actor {
 		author = j.Actor
 	}
 	var repos []string
@@ -135,22 +136,31 @@ func (s *Server) projectAccess(j *pipeline.Job) map[string]error {
 	s.mu.Unlock()
 	out := map[string]error{}
 	for _, repo := range repos {
-		if err := s.readDenied(forgeName, own, author, trusted, repo, "read other projects' artifacts"); err != nil {
+		if err := s.readDenied(forgeName, own, author, actor, trusted, repo, "read other projects' artifacts"); err != nil {
 			out[repo] = err
 		}
 	}
 	return out
 }
 
-// readDenied is why a pipeline of own, started by author, cannot use repo (what is the action refused), nil when it can.
-func (s *Server) readDenied(forgeName, own string, author *forge.Author, trusted bool, repo, what string) error {
+// readDenied is why a pipeline of own, run by who, cannot use repo (what is the action refused), nil when it can.
+// who is the pipeline's author, or the user who played or retried the job when actor is set. The reason never
+// tells whether repo exists.
+func (s *Server) readDenied(forgeName, own string, who *forge.Author, actor, trusted bool, repo, what string) error {
+	const cannot = "the user who ran the pipeline cannot read that project: "
 	switch {
 	case !trusted:
 		return fmt.Errorf("a pipeline from a fork that nobody approved cannot %s", what)
 	case s.canRead == nil || strings.EqualFold(repo, own):
 		return nil
-	case author == nil || author.Login == "" || !s.canRead(forgeName, author.Login, repo):
-		return errors.New("the user who ran the pipeline cannot read that project (they must have signed in with access to it)")
+	case who == nil:
+		return errors.New(cannot + "the pipeline has no known user")
+	case who.Login == "" && actor:
+		return errors.New(cannot + "they signed in through a different forge than the pipeline's")
+	case who.Login == "":
+		return errors.New(cannot + "the forge gave only a display name, not a login")
+	case !s.canRead(forgeName, who.Login, repo):
+		return errors.New(cannot + "they have no gciwog session with read access (they must sign in with access to it)")
 	}
 	return nil
 }
