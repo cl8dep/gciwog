@@ -122,7 +122,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		slog.Info(fmt.Sprintf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size))
 
 		if p := reports.For(a.Type); p != nil {
-			go func() {
+			func() { // synchronous so the job's finished event never precedes its stored report
 				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), p.Name()))
 				if err != nil {
 					slog.Info(fmt.Sprintf("job %d: open report %s: %v", jobID, a.Type, err))

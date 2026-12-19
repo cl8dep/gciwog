@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"slices"
+	"sort"
+	"strings"
 )
 
 // Parser parses a report artifact and returns a JSON-serializable value.
@@ -23,8 +26,10 @@ func For(artifactType string) Parser {
 		return junitParser{}
 	case "terraform":
 		return terraformParser{}
-	case "performance":
-		return performanceParser{}
+	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
+		return performanceParser{artifactType}
+	case "container_scanning":
+		return containerScanningParser{}
 	default:
 		return nil
 	}
@@ -120,7 +125,7 @@ func (junitParser) Parse(r io.Reader) (any, error) {
 
 	var suites []JUnitSuite
 	for _, xs := range root.Suites {
-		s := JUnitSuite{Name: xs.Name, Duration: xs.Time}
+		s := JUnitSuite{Name: xs.Name, Duration: xs.Time, Cases: []JUnitCase{}}
 		for _, xc := range xs.Cases {
 			c := JUnitCase{Suite: xs.Name, Name: xc.Name, Classname: xc.Classname, Duration: xc.Time}
 			switch {
@@ -182,14 +187,16 @@ func (terraformParser) Parse(r io.Reader) (any, error) {
 
 // --- Browser performance ---
 
-type performanceParser struct{}
+// performanceParser keeps the type it was asked for: the artifact is stored on disk under that name.
+type performanceParser struct{ name string }
 
-func (performanceParser) Name() string { return "performance" }
+func (p performanceParser) Name() string { return p.name }
 
 type PerformanceMetric struct {
-	Name  string  `json:"name"`
-	Value float64 `json:"value"`
-	Desc  string  `json:"desc,omitempty"`
+	Name  string `json:"name"`
+	Value any    `json:"value"` // a number, or a string such as "779.9" for the transfer size
+	// DesiredSize is "larger" or "smaller": which direction is better.
+	DesiredSize string `json:"desiredSize,omitempty"`
 }
 
 type PerformanceSubject struct {
@@ -197,7 +204,7 @@ type PerformanceSubject struct {
 	Metrics []PerformanceMetric `json:"metrics"`
 }
 
-// Parse reads the Sitespeed.io report format GitLab documents: a list of subjects, each with named metrics.
+// Parse reads the report written by GitLab's sitespeed.io plugin: a list of subjects, each with named metrics.
 func (performanceParser) Parse(r io.Reader) (any, error) {
 	r, err := decompress(r)
 	if err != nil {
@@ -208,6 +215,134 @@ func (performanceParser) Parse(r io.Reader) (any, error) {
 		return nil, err
 	}
 	return subjects, nil
+}
+
+// --- Container scanning ---
+
+type containerScanningParser struct{}
+
+func (containerScanningParser) Name() string { return "container_scanning" }
+
+const maxVulnerabilities = 500
+
+var severityOrder = []string{"critical", "high", "medium", "low", "info", "unknown"}
+
+type Vulnerability struct {
+	Severity    string       `json:"severity"`
+	Name        string       `json:"name"`
+	CVE         string       `json:"cve,omitempty"`
+	Package     string       `json:"package,omitempty"`
+	Version     string       `json:"version,omitempty"`
+	Image       string       `json:"image,omitempty"`
+	Description string       `json:"description,omitempty"`
+	Solution    string       `json:"solution,omitempty"`
+	Identifiers []Identifier `json:"identifiers,omitempty"`
+	Links       []Link       `json:"links,omitempty"`
+}
+
+type Identifier struct {
+	Type  string `json:"type"`
+	Name  string `json:"name,omitempty"`
+	Value string `json:"value"`
+	URL   string `json:"url,omitempty"`
+}
+
+type Link struct {
+	Name string `json:"name,omitempty"`
+	URL  string `json:"url"`
+}
+
+func (containerScanningParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Vulnerabilities []struct {
+			Name        string       `json:"name"`
+			Description string       `json:"description"`
+			Severity    string       `json:"severity"`
+			Solution    string       `json:"solution"`
+			Identifiers []Identifier `json:"identifiers"`
+			Links       []Link       `json:"links"`
+			Location    struct {
+				Image      string `json:"image"`
+				Dependency struct {
+					Package struct {
+						Name string `json:"name"`
+					} `json:"package"`
+					Version string `json:"version"`
+				} `json:"dependency"`
+			} `json:"location"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return nil, err
+	}
+	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
+	for _, v := range doc.Vulnerabilities {
+		x := Vulnerability{
+			Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image,
+			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+		}
+		if x.Name == "" { // name is optional in the schema and trivy omits it
+			x.Name = truncate(firstLine(v.Description), 120)
+		}
+		for _, id := range v.Identifiers {
+			if id.Type == "cve" {
+				x.CVE = id.Value
+				break
+			}
+		}
+		if x.Name == "" {
+			x.Name = firstNonEmpty(x.CVE, x.Package)
+		}
+		out = append(out, x)
+	}
+	// Keep only the worst findings: scans can have tens of thousands, the raw artifact keeps them all.
+	counts := map[string]int{}
+	for _, v := range out {
+		counts[strings.ToLower(v.Severity)]++
+	}
+	rank := func(sev string) int {
+		if i := slices.Index(severityOrder, strings.ToLower(sev)); i >= 0 {
+			return i
+		}
+		return len(severityOrder)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i].Severity) < rank(out[j].Severity) })
+	total := len(out)
+	if len(out) > maxVulnerabilities {
+		out = out[:maxVulnerabilities]
+	}
+	// Round-trip through JSON so the API returns it as-is, like the other parsers.
+	b, err := json.Marshal(struct {
+		Total           int             `json:"total"`
+		Counts          map[string]int  `json:"counts"`
+		Vulnerabilities []Vulnerability `json:"vulnerabilities"`
+	}{total, counts, out})
+	if err != nil {
+		return nil, err
+	}
+	var res any
+	err = json.Unmarshal(b, &res)
+	return res, err
+}
+
+func firstLine(s string) string {
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			return l
+		}
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "..."
+	}
+	return s
 }
 
 func firstNonEmpty(a, b string) string {

@@ -350,6 +350,8 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const performance = ref<PerformanceSubject[]>([]);
+// The plugin's overall score leads each subject.
+const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -579,8 +581,8 @@ const logState = computed(() => {
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
               <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
                 <p class="gl-mb-1 gl-break-all gl-text-subtle">{{ s.subject }}</p>
-                <p v-for="m in s.metrics" :key="m.name" class="gl-mb-0 gl-flex gl-justify-between gl-gap-3" :title="m.desc">
-                  <span>{{ m.name }}</span> <strong>{{ m.value }}</strong>
+                <p v-for="m in scoreFirst(s)" :key="m.name" class="gl-mb-0 gl-flex gl-justify-between gl-gap-3" :title="m.desiredSize ? `${m.desiredSize} is better` : undefined">
+                  <span :class="m.name === 'Total Score' ? 'gl-font-bold' : ''">{{ m.name }}</span> <strong>{{ m.value }}</strong>
                 </p>
               </div>
             </div>
