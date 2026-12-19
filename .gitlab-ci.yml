@@ -8,7 +8,13 @@ workflow:
 
 stages: [web, server]
 
+# Jobs without rules run only in branch pipelines, so both jobs opt in to merge request pipelines.
+.every-pipeline:
+  rules:
+    - when: on_success
+
 web:
+  extends: .every-pipeline
   stage: web
   image: node:24
   cache:
@@ -27,6 +33,7 @@ web:
     expire_in: 1 day
 
 server:
+  extends: .every-pipeline
   stage: server
   image: golang:1.27.4
   needs: [web]
