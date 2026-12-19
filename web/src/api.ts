@@ -15,7 +15,7 @@ export interface Pipeline {
 }
 export interface Job {
   id: number; name: string; stage: string; status: string; when: string; allow_failure: boolean; image?: string
-  started?: string; finished?: string; duration: number; failure_reason?: string; retried?: boolean
+  started?: string; finished?: string; run_at?: string; duration: number; failure_reason?: string; retried?: boolean
   downstream?: PipelineRef; pipeline_id: number
 }
 export interface JobListItem extends Job { pipeline: Pipeline }

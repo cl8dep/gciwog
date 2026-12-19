@@ -265,13 +265,13 @@ func (s *server) getArtifact(c *gin.Context) {
 }
 
 // playJob godoc
-// @Summary Start a manual job
+// @Summary Start a manual job, or a scheduled one ahead of its time
 // @Tags    jobs
 // @Param   id  path int true "Job ID"
 // @Success 204
 // @Failure 403 {object} Error "Needs write access to the repository"
 // @Failure 404 {object} Error
-// @Failure 409 {object} Error "The job is not manual"
+// @Failure 409 {object} Error "The job is not manual or scheduled"
 // @Router  /jobs/{id}/play [post]
 func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
 
@@ -287,7 +287,7 @@ func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
 func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
 
 // cancelJob godoc
-// @Summary Cancel a pending or running job
+// @Summary Cancel a pending, scheduled or running job
 // @Tags    jobs
 // @Param   id  path int true "Job ID"
 // @Success 204

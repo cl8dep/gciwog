@@ -41,10 +41,10 @@ func (l *lines) UnmarshalYAML(n *yaml.Node) error {
 var (
 	topKeys = []string{"stages", "variables", "workflow", "default", "image", "services", "cache", "before_script", "after_script"}
 	jobKeys = []string{"stage", "image", "services", "before_script", "script", "after_script", "variables", "tags",
-		"rules", "only", "except", "when", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
+		"rules", "only", "except", "when", "start_in", "allow_failure", "needs", "dependencies", "artifacts", "cache", "timeout",
 		"environment", "interruptible", "inherit", "parallel", "retry", "trigger", "release", "resource_group", "id_tokens"}
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
-	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "allow_failure", "needs",
+	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
 	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "interruptible", "id_tokens"}
 )
@@ -431,6 +431,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 	}
 	var allowFailure *bool
 	manualByRule := false
+	startIn := mapGet(n, "start_in")
 	if r := mapGet(n, "rules"); r != nil {
 		if mapGet(n, "only") != nil || mapGet(n, "except") != nil {
 			return nil, fmt.Errorf("rules cannot be used with only or except")
@@ -447,6 +448,9 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 		}
 		if rl.When != "" {
 			when, manualByRule = rl.When, rl.When == Manual
+			if rl.StartIn != nil {
+				startIn = rl.StartIn
+			}
 		}
 		if rl.AllowFailure != nil {
 			allowFailure = rl.AllowFailure
@@ -460,8 +464,12 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 	if when == "never" {
 		return nil, nil
 	}
-	if !slices.Contains([]string{"on_success", "on_failure", "always", Manual}, when) {
-		return nil, fmt.Errorf("when: %s is not supported (supported: on_success, on_failure, always, manual, never)", when)
+	if !slices.Contains([]string{"on_success", "on_failure", "always", Manual, Delayed}, when) {
+		return nil, fmt.Errorf("when: %s is not supported (supported: on_success, on_failure, always, manual, delayed, never)", when)
+	}
+	startInSec, err := delay(when, startIn)
+	if err != nil {
+		return nil, err
 	}
 	// Only jobs that run are checked, so templates can carry jobs for features gciwog lacks.
 	keys := jobKeys
@@ -483,7 +491,7 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 	j := &Job{
 		Name: in.name, Group: in.group, Stage: c.Stage, When: when, State: Pending, Attempt: 1,
 		Script: append(append([]string{}, c.BeforeScript...), c.Script...), After: c.AfterScript,
-		Variables: vars, Spec: Spec{Timeout: 3600},
+		Variables: vars, Spec: Spec{Timeout: 3600, StartIn: startInSec},
 	}
 	for k, r := range raw {
 		if r {

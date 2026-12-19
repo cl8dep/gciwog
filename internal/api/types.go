@@ -83,6 +83,7 @@ type Job struct {
 	Image         string       `json:"image,omitempty"`
 	Started       *time.Time   `json:"started,omitempty"`
 	Finished      *time.Time   `json:"finished,omitempty"`
+	RunAt         *time.Time   `json:"run_at,omitempty"` // when a scheduled job starts
 	Duration      float64      `json:"duration"`
 	FailureReason string       `json:"failure_reason,omitempty"`
 	Retried       bool         `json:"retried,omitempty"`
@@ -211,7 +212,7 @@ func (s *server) toPipeline(p *pipeline.Pipeline) Pipeline {
 func toJob(j *pipeline.Job, down map[int64]*pipeline.Pipeline) Job {
 	out := Job{
 		ID: j.ID, Name: j.Name, Stage: j.Stage, Status: jobStatus(j), When: j.When, AllowFailure: j.AllowFailure,
-		Image: j.Image, Started: timePtr(j.Started), Finished: timePtr(j.Finished), Duration: took(j.Started, j.Finished),
+		Image: j.Image, Started: timePtr(j.Started), Finished: timePtr(j.Finished), RunAt: timePtr(j.RunAt), Duration: took(j.Started, j.Finished),
 		FailureReason: j.FailureReason, Retried: j.Retried, PipelineID: j.Pipeline.ID,
 	}
 	if d := down[j.ID]; d != nil {

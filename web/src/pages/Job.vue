@@ -9,7 +9,7 @@ import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
 import RepoName from '../components/RepoName.vue';
 import Sha from '../components/Sha.vue';
-import { active, ago, clock, fromNow, live, long, stamp, words } from '../format.ts';
+import { active, ago, clock, fromNow, live, long, stamp, startsIn, words } from '../format.ts';
 import { useTicker } from '../now.ts';
 import { ansi, base64Bytes, flattenSteps, parseSteps } from '../log.ts';
 import { useEvents } from '../useEvents.ts';
@@ -363,7 +363,7 @@ const logState = computed(() => {
   if (j.value!.log_expired) return 'The log has expired';
   if (flatRows.value.length) return hasBefore.value || hasAfter.value ? 'Showing part of the log' : 'Showing the full log';
   if (s === 'pending') return 'This job is waiting for a runner';
-  if (s === 'skipped' || s === 'manual') return 'This job did not run';
+  if (s === 'skipped' || s === 'manual' || s === 'scheduled') return 'This job did not run';
   return 'Waiting for log output';
 });
 </script>
@@ -431,6 +431,11 @@ const logState = computed(() => {
             <h2 class="gl-heading-2 gl-mb-0">This job requires manual intervention to start</h2>
             <p class="gl-mt-4 gl-mb-0 gl-text-subtle">{{ j.allow_failure ? 'This job is optional: the pipeline passes without it.' : 'The jobs after it wait until it runs.' }}</p>
             <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job</span></button>
+          </section>
+          <section v-if="j.status === 'scheduled' && j.run_at" class="gl-flex gl-flex-col gl-items-center gl-text-center gl-py-8">
+            <h2 class="gl-heading-2 gl-mb-0">This is a scheduled job to run in {{ startsIn(j.run_at) }}</h2>
+            <p class="gl-mt-4 gl-mb-0 gl-text-subtle">It starts on its own at {{ stamp(j.run_at) }}. The jobs after it wait until it has run.</p>
+            <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job now</span></button>
           </section>
           <div ref="logContainer" :class="['build-log-container gl-relative', fullscreen ? 'build-log-fullscreen' : '']">
             <div class="top-bar js-job-log-top-bar gl-flex gl-flex-wrap gl-items-center gl-justify-between gl-gap-3">

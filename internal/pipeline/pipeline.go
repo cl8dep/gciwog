@@ -8,6 +8,9 @@ import (
 	"gciwog/internal/forge"
 )
 
+// Delayed is the when: of a job that starts start_in after its upstream is over.
+const Delayed = "delayed"
+
 // Job states.
 const (
 	Pending = "pending"
@@ -16,6 +19,8 @@ const (
 	Failed  = "failed"
 	Skipped = "skipped"
 	Manual  = "manual" // waits for someone to start it
+	// Scheduled is a delayed job waiting for its run_at; it becomes Pending then, or when someone starts it.
+	Scheduled = "scheduled"
 	// Canceling is a running job told to stop; it is Canceled once its runner confirms.
 	Canceling = "canceling"
 	Canceled  = "canceled"
@@ -34,6 +39,7 @@ type Job struct {
 	State     string
 	Trace     []byte
 	Started   time.Time
+	RunAt     time.Time // when a scheduled job starts
 	Finished  time.Time
 	Pipeline  *Pipeline
 	RunnerID  int64     // the runner that took the job
@@ -93,6 +99,7 @@ type Spec struct {
 	Retry          *Retry              `json:"retry,omitempty"`
 	AllowExitCodes []int               `json:"allow_exit_codes,omitempty"`
 	Trigger        *Trigger            `json:"trigger,omitempty"`
+	StartIn        int                 `json:"start_in,omitempty"` // seconds, for when: delayed
 	Interruptible  bool                `json:"interruptible,omitempty"`
 	Release        *forge.Release      `json:"release,omitempty"`
 	ResourceGroup  string              `json:"resource_group,omitempty"`
@@ -263,7 +270,7 @@ func status(jobs []*Job) string {
 	switch {
 	case len(seen) == 0 && len(jobs) > 0:
 		return Manual
-	case seen[Running], seen[Canceling], seen[Pending] && (seen[Success] || seen[Failed] || seen[Canceled]):
+	case seen[Running], seen[Canceling], seen[Scheduled], seen[Pending] && (seen[Success] || seen[Failed] || seen[Canceled]):
 		return Running
 	case seen[Failed]:
 		return Failed
@@ -280,4 +287,6 @@ func status(jobs []*Job) string {
 }
 
 // Active reports whether a state can still change.
-func Active(state string) bool { return state == Pending || state == Running || state == Canceling }
+func Active(state string) bool {
+	return state == Pending || state == Running || state == Canceling || state == Scheduled
+}

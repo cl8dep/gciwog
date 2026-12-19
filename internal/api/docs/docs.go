@@ -270,7 +270,7 @@ const docTemplate = `{
                 "tags": [
                     "jobs"
                 ],
-                "summary": "Cancel a pending or running job",
+                "summary": "Cancel a pending, scheduled or running job",
                 "parameters": [
                     {
                         "type": "integer",
@@ -310,7 +310,7 @@ const docTemplate = `{
                 "tags": [
                     "jobs"
                 ],
-                "summary": "Start a manual job",
+                "summary": "Start a manual job, or a scheduled one ahead of its time",
                 "parameters": [
                     {
                         "type": "integer",
@@ -337,7 +337,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "The job is not manual",
+                        "description": "The job is not manual or scheduled",
                         "schema": {
                             "$ref": "#/definitions/api.Error"
                         }
@@ -995,6 +995,10 @@ const docTemplate = `{
                 "retried": {
                     "type": "boolean"
                 },
+                "run_at": {
+                    "description": "When a scheduled job starts",
+                    "type": "string"
+                },
                 "stage": {
                     "type": "string"
                 },
@@ -1075,6 +1079,10 @@ const docTemplate = `{
                 "retried": {
                     "type": "boolean"
                 },
+                "run_at": {
+                    "description": "When a scheduled job starts",
+                    "type": "string"
+                },
                 "runner": {
                     "$ref": "#/definitions/api.Runner"
                 },
@@ -1141,6 +1149,10 @@ const docTemplate = `{
                 },
                 "retried": {
                     "type": "boolean"
+                },
+                "run_at": {
+                    "description": "When a scheduled job starts",
+                    "type": "string"
                 },
                 "stage": {
                     "type": "string"

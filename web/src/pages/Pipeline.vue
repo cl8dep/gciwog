@@ -12,7 +12,7 @@ import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
 import { bytes, kind, pct } from '../artifacts.ts';
-import { active, ago, clock, fromNow, label, live, long, stamp } from '../format.ts';
+import { active, ago, clock, fromNow, label, live, long, stamp, startsIn } from '../format.ts';
 import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
 import { leafCrumb } from '../crumb.ts';
@@ -573,7 +573,8 @@ async function act(path: string) {
                             >
                               <CiIcon :status="j.downstream.status" /><span class="gl-ml-1 gl-text-sm">#{{ j.downstream.id }}</span>
                             </RouterLink>
-                            <div v-if="p.can_write && j.status === 'manual'" class="gl-mr-2 gl-flex gl-items-center">
+                            <span v-if="j.status === 'scheduled' && j.run_at" class="gl-mr-2 gl-text-sm gl-text-subtle gl-whitespace-nowrap">{{ startsIn(j.run_at) }}</span>
+                            <div v-if="p.can_write && (j.status === 'manual' || j.status === 'scheduled')" class="gl-mr-2 gl-flex gl-items-center">
                               <button type="button" title="Run" :aria-label="`Run ${j.name}`" class="btn gl-button btn-default btn-sm btn-icon !gl-rounded-full" @click="act(`/jobs/${j.id}/play`)">
                                 <Icon name="play" cls="s16 gl-fill-current gl-button-icon" />
                               </button>
