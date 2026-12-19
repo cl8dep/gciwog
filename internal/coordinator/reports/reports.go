@@ -260,6 +260,9 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 				break
 			}
 		}
+		if x.Name == "" {
+			x.Name = firstNonEmpty(x.CVE, x.Package)
+		}
 		out = append(out, x)
 	}
 	// Keep only the worst findings: scans can have tens of thousands, the raw artifact keeps them all.

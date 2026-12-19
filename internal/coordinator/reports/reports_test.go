@@ -194,3 +194,17 @@ func TestJUnitEmptySuiteHasNoNullCases(t *testing.T) {
 		t.Fatalf("want empty cases array, got %s", b)
 	}
 }
+
+func TestContainerScanningNameFallsBackToCVEThenPackage(t *testing.T) {
+	input := `{"vulnerabilities":[
+{"severity":"Low","identifiers":[{"type":"cve","value":"CVE-1"}],"location":{"dependency":{"package":{"name":"pkg"}}}},
+{"severity":"Low","location":{"dependency":{"package":{"name":"pkg"}}}}]}`
+	data, err := For("container_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := data.(map[string]any)["vulnerabilities"].([]any)
+	if vs[0].(map[string]any)["name"] != "CVE-1" || vs[1].(map[string]any)["name"] != "pkg" {
+		t.Errorf("names = %v, %v", vs[0], vs[1])
+	}
+}
