@@ -142,7 +142,7 @@ func (s *server) getPipelineReport(c *gin.Context) {
 }
 
 // cancelPipeline godoc
-// @Summary Cancel a pipeline's running and pending jobs
+// @Summary Cancel a pipeline's running, scheduled and pending jobs
 // @Tags    pipelines
 // @Param   id  path int true "Pipeline ID"
 // @Success 204

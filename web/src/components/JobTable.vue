@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Job, Pipeline } from '../api.ts';
-import { ago, hms, stamp, words } from '../format.ts';
+import { ago, hms, stamp, startsIn, words } from '../format.ts';
 import Avatar from './Avatar.vue';
 import CiIcon from './CiIcon.vue';
 import Icon from './Icon.vue';
@@ -8,7 +8,9 @@ import RepoName from './RepoName.vue';
 import Sha from './Sha.vue';
 
 // showRepo adds a Repository column for lists that span repositories.
-defineProps<{ rows: { job: Job; pipeline: Pipeline }[]; showRepo?: boolean }>();
+// canWrite on a row shows the run now and cancel buttons of its scheduled job.
+defineProps<{ rows: { job: Job; pipeline: Pipeline; canWrite?: boolean }[]; showRepo?: boolean }>();
+defineEmits<{ act: [path: string] }>();
 </script>
 
 <template>
@@ -20,14 +22,16 @@ defineProps<{ rows: { job: Job; pipeline: Pipeline }[]; showRepo?: boolean }>();
         <th role="columnheader"><div class="gl-flex"><span>Pipeline</span></div></th>
         <th v-if="showRepo" role="columnheader"><div class="gl-flex"><span>Repository</span></div></th>
         <th role="columnheader"><div class="gl-flex"><span>Image</span></div></th>
+        <th v-if="rows.some((r) => r.job.status === 'scheduled')" role="columnheader"><div class="gl-flex gl-justify-end"><span>Actions</span></div></th>
       </tr>
     </thead>
     <tbody role="rowgroup">
-      <tr v-for="{ job: j, pipeline: p } in rows" :key="j.id" role="row">
+      <tr v-for="{ job: j, pipeline: p, canWrite } in rows" :key="j.id" role="row">
         <td role="cell" data-label="Status">
           <div>
             <CiIcon :status="j.status" :to="`/jobs/${j.id}`" text />
             <div class="gl-ml-1 gl-mt-2 gl-text-sm gl-text-subtle">
+              <div v-if="j.status === 'scheduled' && j.run_at"><Icon name="timer" cls="s12 gl-fill-icon-subtle" /> starts in {{ startsIn(j.run_at) }}</div>
               <div v-if="j.started"><Icon name="timer" cls="s12 gl-fill-icon-subtle" /> {{ hms(j.duration) }}</div>
               <div v-if="j.finished"><Icon name="calendar" cls="s12 gl-fill-icon-subtle" /> <time :title="stamp(j.finished)">{{ ago(j.finished) }}</time></div>
             </div>
@@ -65,6 +69,16 @@ defineProps<{ rows: { job: Job; pipeline: Pipeline }[]; showRepo?: boolean }>();
         </td>
         <td v-if="showRepo" role="cell" data-label="Repository"><RepoName :forge="p.forge" :repo="p.repo" :url="p.repo_url" /></td>
         <td role="cell" data-label="Image"><div class="gl-truncate gl-font-monospace gl-text-sm gl-text-subtle">{{ j.image }}</div></td>
+        <td v-if="rows.some((r) => r.job.status === 'scheduled')" role="cell" data-label="Actions">
+          <div v-if="canWrite && j.status === 'scheduled'" class="gl-flex gl-justify-end gl-gap-2">
+            <button type="button" :title="`Run ${j.name} now`" :aria-label="`Run ${j.name} now`" class="btn gl-button btn-default btn-sm btn-icon" @click="$emit('act', `/jobs/${j.id}/play`)">
+              <Icon name="play" cls="s16 gl-fill-current gl-button-icon" />
+            </button>
+            <button type="button" :title="`Cancel ${j.name}`" :aria-label="`Cancel ${j.name}`" class="btn gl-button btn-default btn-sm btn-icon" @click="$emit('act', `/jobs/${j.id}/cancel`)">
+              <Icon name="cancel" cls="s16 gl-fill-current gl-button-icon" />
+            </button>
+          </div>
+        </td>
       </tr>
     </tbody>
   </table>

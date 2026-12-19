@@ -58,6 +58,9 @@ type Server struct {
 
 	bcast logBroadcaster
 	bus   eventBus
+
+	timer   *time.Timer // fires scheduled jobs; guarded by mu
+	timerAt time.Time   // when timer fires; zero when it is not set
 }
 
 // Event is a typed coordinator event pushed to global SSE subscribers.
@@ -223,6 +226,11 @@ func New(o Options) (*Server, error) {
 	s.mu.Lock() // advance may start trigger jobs, which take the lock
 	for _, p := range ps {
 		s.advance(p)
+	}
+	for _, j := range s.jobs {
+		if j.State == pipeline.Scheduled {
+			s.arm(j.RunAt) // a time already past fires at once
+		}
 	}
 	s.mu.Unlock()
 	slog.Info(fmt.Sprintf("loaded %d pipelines, %d jobs", len(ps), len(s.jobs)))
@@ -511,10 +519,19 @@ func (s *Server) advance(p *pipeline.Pipeline) (changed []change) {
 				if failed || canceled {
 					next = pipeline.Skipped
 				}
+			case pipeline.Delayed:
+				next = pipeline.Scheduled
+				if failed || canceled {
+					next = pipeline.Skipped
+				}
 			}
 			switch {
 			case next != "":
 				j.State = next
+				if next == pipeline.Scheduled {
+					j.RunAt = time.Now().Add(time.Duration(j.Spec.StartIn) * time.Second)
+					s.arm(j.RunAt)
+				}
 				s.save(j)
 				changed = append(changed, change{j, next})
 				again = true
@@ -599,10 +616,67 @@ func (s *Server) finish(j *pipeline.Job, state, reason string, exitCode int) []c
 	return append(out, s.settle(j.Pipeline)...)
 }
 
-// Play starts a manual job.
+// Close stops the timer that starts scheduled jobs.
+func (s *Server) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+}
+
+// arm makes the timer fire at or before at. Call it with the lock held.
+func (s *Server) arm(at time.Time) {
+	if !s.timerAt.IsZero() && !at.Before(s.timerAt) {
+		return
+	}
+	s.timerAt = at
+	if s.timer == nil {
+		s.timer = time.AfterFunc(time.Until(at), s.fireScheduled)
+	} else {
+		s.timer.Reset(time.Until(at))
+	}
+}
+
+// fireScheduled starts the scheduled jobs whose time has come and arms the timer for the next one.
+func (s *Server) fireScheduled() {
+	var out []change
+	s.mu.Lock()
+	s.timerAt = time.Time{}
+	now := time.Now()
+	for _, j := range s.jobs {
+		switch {
+		case j.State != pipeline.Scheduled:
+		case j.RunAt.After(now):
+			s.arm(j.RunAt)
+		default:
+			out = append(out, s.unschedule(j)...)
+		}
+	}
+	s.mu.Unlock()
+	s.reportAll(out)
+}
+
+// unschedule moves a scheduled job on: it waits for a runner, or starts its pipeline if it is a trigger.
+// Its upstream was over when it was scheduled. When becomes on_success, so a retry of a job that
+// already ran its delay starts at once. Call it with the lock held.
+func (s *Server) unschedule(j *pipeline.Job) []change {
+	j.State, j.When, j.RunAt = pipeline.Pending, "on_success", time.Time{}
+	s.save(j)
+	slog.Info(fmt.Sprintf("job %d (%s) starts", j.ID, j.Name))
+	return append([]change{{j, pipeline.Pending}}, s.advance(j.Pipeline)...)
+}
+
+// Play starts a manual job, or a scheduled one ahead of its time.
 func (s *Server) Play(id int64) error {
 	s.mu.Lock()
 	j := s.jobs[id]
+	if j != nil && j.State == pipeline.Scheduled {
+		changed := s.unschedule(j)
+		s.mu.Unlock()
+		s.reportAll(changed)
+		return nil
+	}
 	if j == nil || j.State != pipeline.Manual {
 		s.mu.Unlock()
 		return fmt.Errorf("job %d is not waiting to be started", id)
@@ -711,11 +785,13 @@ func (s *Server) setStatus(p *pipeline.Pipeline, st forge.Status) {
 func (s *Server) report(j *pipeline.Job, state string) {
 	desc := map[string]string{
 		pipeline.Pending: "queued", pipeline.Running: "running", pipeline.Success: "passed",
-		pipeline.Failed: "failed", pipeline.Skipped: "skipped", pipeline.Canceling: "canceling", pipeline.Canceled: "canceled",
+		pipeline.Failed: "failed", pipeline.Skipped: "skipped", pipeline.Scheduled: "scheduled", pipeline.Canceling: "canceling", pipeline.Canceled: "canceled",
 	}[state]
 	switch {
 	case state == pipeline.Failed && j.AllowFailure:
 		state, desc = pipeline.Success, "failed, allowed to fail"
+	case state == pipeline.Scheduled:
+		state = pipeline.Pending
 	case state == pipeline.Manual && j.AllowFailure:
 		state, desc = pipeline.Success, "manual job, not started"
 	case state == pipeline.Manual:
@@ -725,13 +801,19 @@ func (s *Server) report(j *pipeline.Job, state string) {
 }
 
 func (s *Server) reportAll(cs []change) {
+	s.mu.Lock() // pipeline statuses must not be read while a runner changes a job
+	pstatus := map[int64]string{}
+	for _, c := range cs {
+		pstatus[c.job.Pipeline.ID] = c.job.Pipeline.Status()
+	}
+	s.mu.Unlock()
 	seen := map[int64]bool{}
 	for _, c := range cs {
 		s.report(c.job, c.state)
 		s.bus.publish("job", jobEvent{ID: c.job.ID, PipelineID: c.job.Pipeline.ID, Name: c.job.Name, Status: c.state})
 		if !seen[c.job.Pipeline.ID] {
 			seen[c.job.Pipeline.ID] = true
-			s.bus.publish("pipeline", pipelineEvent{ID: c.job.Pipeline.ID, Status: c.job.Pipeline.Status()})
+			s.bus.publish("pipeline", pipelineEvent{ID: c.job.Pipeline.ID, Status: pstatus[c.job.Pipeline.ID]})
 		}
 	}
 }

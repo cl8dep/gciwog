@@ -238,13 +238,13 @@ func (s *Server) settle(p *pipeline.Pipeline) []change {
 	return nil
 }
 
-// Cancel stops a pending or running job; the jobs after it are skipped.
+// Cancel stops a pending, scheduled or running job; the jobs after it are skipped.
 func (s *Server) Cancel(id int64) error {
 	s.mu.Lock()
 	j := s.jobs[id]
 	if j == nil || !pipeline.Active(j.State) || j.State == pipeline.Canceling {
 		s.mu.Unlock()
-		return fmt.Errorf("job %d is not pending or running", id)
+		return fmt.Errorf("job %d is not pending, scheduled or running", id)
 	}
 	changed := s.cancel(j)
 	changed = append(changed, s.advance(j.Pipeline)...)

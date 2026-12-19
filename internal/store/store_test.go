@@ -453,3 +453,19 @@ func TestTouchRunner(t *testing.T) {
 		t.Errorf("contact: %+v %v, want %v", got, err, at)
 	}
 }
+
+func TestJobs_ScheduledScope(t *testing.T) {
+	s := openStore(t)
+	p := testPipeline()
+	for _, st := range []string{pipeline.Pending, pipeline.Scheduled, pipeline.Running, pipeline.Success} {
+		p.Jobs = append(p.Jobs, &pipeline.Job{ID: int64(len(p.Jobs) + 1), Name: st, State: st, Stage: "test", When: "on_success", Pipeline: p})
+	}
+	if err := s.InsertPipeline(p); err != nil {
+		t.Fatal(err)
+	}
+	for scope, want := range map[string]int64{"": 4, "pending": 1, "scheduled": 1, "running": 1, "finished": 1} {
+		if _, total, err := s.Jobs(store.JobFilter{Scope: scope, Page: store.Page{Limit: 10}}); err != nil || total != want {
+			t.Errorf("scope %q: %d jobs, want %d (%v)", scope, total, want, err)
+		}
+	}
+}

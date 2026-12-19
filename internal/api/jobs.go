@@ -39,7 +39,7 @@ func (s *server) jobRoutes(g gin.IRouter) {
 
 type listJobsQuery struct {
 	Page
-	Scope string `form:"scope,default=all" binding:"oneof=all pending running finished"`
+	Scope string `form:"scope,default=all" binding:"oneof=all pending scheduled running finished"`
 }
 
 // listJobs godoc
@@ -48,7 +48,7 @@ type listJobsQuery struct {
 // @Produce json
 // @Param   page     query int    false "Page, from 1"   default(1) minimum(1)
 // @Param   per_page query int    false "Items per page" default(20) minimum(1) maximum(100)
-// @Param   scope    query string false "Which jobs" default(all) Enums(all, pending, running, finished)
+// @Param   scope    query string false "Which jobs" default(all) Enums(all, pending, scheduled, running, finished)
 // @Success 200 {array}  JobListItem
 // @Header  200 {integer} X-Total "How many jobs match, across pages"
 // @Failure 400 {object} Error
@@ -67,8 +67,9 @@ func (s *server) listJobs(c *gin.Context) {
 		return
 	}
 	out := make([]JobListItem, 0, len(js))
+	who := auth.From(c.Request)
 	for _, j := range js {
-		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: s.toPipeline(j.Pipeline)})
+		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: s.toPipeline(j.Pipeline), CanWrite: who.Can(j.Pipeline.Event.Repo, forge.Write)})
 	}
 	list(c, out, total)
 }
@@ -265,13 +266,13 @@ func (s *server) getArtifact(c *gin.Context) {
 }
 
 // playJob godoc
-// @Summary Start a manual job
+// @Summary Start a manual job, or a scheduled one ahead of its time
 // @Tags    jobs
 // @Param   id  path int true "Job ID"
 // @Success 204
 // @Failure 403 {object} Error "Needs write access to the repository"
 // @Failure 404 {object} Error
-// @Failure 409 {object} Error "The job is not manual"
+// @Failure 409 {object} Error "The job is not manual or scheduled"
 // @Router  /jobs/{id}/play [post]
 func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
 
@@ -287,7 +288,7 @@ func (s *server) playJob(c *gin.Context) { s.act(c, s.ctl.Play) }
 func (s *server) retryJob(c *gin.Context) { s.act(c, s.ctl.Retry) }
 
 // cancelJob godoc
-// @Summary Cancel a pending or running job
+// @Summary Cancel a pending, scheduled or running job
 // @Tags    jobs
 // @Param   id  path int true "Job ID"
 // @Success 204

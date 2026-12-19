@@ -3,7 +3,7 @@ import { now } from './now.ts';
 const plural = (n: number, unit: string) => (n === 1 ? `1 ${unit}` : `${n} ${unit}s`);
 const pad = (n: number) => String(n).padStart(2, '0');
 
-export const active = (status: string) => ['pending', 'running', 'canceling'].includes(status);
+export const active = (status: string) => ['pending', 'running', 'canceling', 'scheduled'].includes(status);
 
 // human formats seconds like "5 seconds" or "2 minutes".
 export function human(sec: number): string {
@@ -25,6 +25,15 @@ export function live(duration: number, loadedAt: number, running: boolean): numb
 }
 
 export const fromNow = (iso: string) => human(Math.max(0, (Date.parse(iso) - Date.now()) / 1000));
+
+// remaining spells the time left before a scheduled job starts; it never goes below zero.
+export const remaining = (sec: number) => long(Math.max(0, Math.ceil(sec)));
+
+// startsIn is remaining for an ISO time, re-evaluated on each tick of the shared ticker.
+export function startsIn(iso: string): string {
+  void now.value;
+  return remaining((Date.parse(iso) - Date.now()) / 1000);
+}
 
 export const stamp = (iso: string) => new Date(iso).toLocaleString();
 

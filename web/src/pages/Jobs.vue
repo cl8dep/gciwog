@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { HttpError, get, list, type JobListItem } from '../api.ts';
+import { HttpError, get, list, post, type JobListItem } from '../api.ts';
 import Empty from '../components/Empty.vue';
 import Heading from '../components/Heading.vue';
 import JobTable from '../components/JobTable.vue';
 import Pager from '../components/Pager.vue';
 import Tabs from '../components/Tabs.vue';
+import { useTicker } from '../now.ts';
 import { useEvents } from '../useEvents.ts';
 
 const PER_PAGE = 30;
@@ -15,7 +16,17 @@ const jobs = ref<JobListItem[]>([]);
 const total = ref(0);
 const error = ref<HttpError | null>(null);
 const loaded = ref(false);
-const rows = computed(() => jobs.value.map((j) => ({ job: j, pipeline: j.pipeline })));
+const rows = computed(() => jobs.value.map((j) => ({ job: j, pipeline: j.pipeline, canWrite: j.can_write })));
+useTicker(() => jobs.value.some((j) => j.status === 'scheduled'));
+
+async function act(path: string) {
+  try {
+    await post(path);
+  } catch (e) {
+    error.value = e instanceof HttpError ? e : null;
+  }
+  load();
+}
 
 async function load() {
   try {
@@ -53,9 +64,9 @@ useEvents('job', async (data) => {
 
 <template>
   <Heading title="Jobs" />
-  <Tabs param="scope" :tabs="[['all', 'All'], ['pending', 'Pending'], ['running', 'Running'], ['finished', 'Finished']]" :count="loaded ? total : undefined" />
+  <Tabs param="scope" :tabs="[['all', 'All'], ['pending', 'Pending'], ['scheduled', 'Scheduled'], ['running', 'Running'], ['finished', 'Finished']]" :count="loaded ? total : undefined" />
   <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
   <Empty v-else-if="loaded && !jobs.length" title="No jobs yet" />
-  <JobTable v-else-if="loaded" :rows="rows" show-repo />
+  <JobTable v-else-if="loaded" :rows="rows" show-repo @act="act" />
   <Pager :total="total" :per-page="PER_PAGE" />
 </template>

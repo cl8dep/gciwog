@@ -118,13 +118,14 @@ func expand(s string, vars map[string]string) string {
 // rule is the outcome of the rules: entry that matched.
 type rule struct {
 	When         string
+	StartIn      *yaml.Node
 	AllowFailure *bool
 	Variables    map[string]string
 	node         *yaml.Node // the rule that matched, for keys only some callers know
 }
 
 var (
-	ruleKeys         = []string{"if", "changes", "exists", "when", "allow_failure", "variables"}
+	ruleKeys         = []string{"if", "changes", "exists", "when", "start_in", "allow_failure", "variables"}
 	workflowRuleKeys = []string{"if", "changes", "exists", "when", "variables", "auto_cancel"}
 )
 
@@ -178,6 +179,7 @@ func matchRules(n *yaml.Node, vars map[string]string, ctx *Context, keys []strin
 		if w := mapGet(r, "when"); w != nil {
 			out.When = w.Value
 		}
+		out.StartIn = mapGet(r, "start_in")
 		if a := mapGet(r, "allow_failure"); a != nil {
 			var b bool
 			if err := a.Decode(&b); err != nil {
