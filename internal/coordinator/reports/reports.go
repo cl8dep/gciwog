@@ -28,7 +28,7 @@ func For(artifactType string) Parser {
 		return terraformParser{}
 	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
 		return performanceParser{artifactType}
-	case "container_scanning", "dependency_scanning":
+	case "container_scanning", "dependency_scanning", "secret_detection":
 		return vulnerabilityParser{name: artifactType}
 	case "cobertura", "jacoco":
 		return coverageParser{artifactType}
@@ -219,9 +219,10 @@ func (performanceParser) Parse(r io.Reader) (any, error) {
 	return subjects, nil
 }
 
-// --- Container and dependency scanning ---
+// --- Container, dependency scanning and secret detection ---
 
-// Both report types share GitLab's vulnerability schema; they differ in location.image and location.file.
+// These report types share GitLab's vulnerability schema; they differ in location.image, location.file and location.dependency.
+// Secret detection findings never keep description or raw_source_code_extract, which can hold the secret itself.
 type vulnerabilityParser struct{ name string }
 
 func (p vulnerabilityParser) Name() string { return p.name }
@@ -238,6 +239,8 @@ type Vulnerability struct {
 	Version     string       `json:"version,omitempty"`
 	Image       string       `json:"image,omitempty"`
 	File        string       `json:"file,omitempty"`
+	Line        int          `json:"line,omitempty"`
+	Commit      string       `json:"commit,omitempty"`
 	Description string       `json:"description,omitempty"`
 	Solution    string       `json:"solution,omitempty"`
 	Identifiers []Identifier `json:"identifiers,omitempty"`
@@ -256,7 +259,7 @@ type Link struct {
 	URL  string `json:"url"`
 }
 
-func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
+func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	r, err := decompress(r)
 	if err != nil {
 		return nil, err
@@ -269,8 +272,12 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		Identifiers []Identifier `json:"identifiers"`
 		Links       []Link       `json:"links"`
 		Location    struct {
-			Image      string `json:"image"`
-			File       string `json:"file"`
+			Image     string `json:"image"`
+			File      string `json:"file"`
+			StartLine int    `json:"start_line"`
+			Commit    struct {
+				Sha string `json:"sha"`
+			} `json:"commit"`
 			Dependency struct {
 				Package struct {
 					Name string `json:"name"`
@@ -320,10 +327,14 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				continue
 			}
 			x := Vulnerability{
-				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File,
+				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File, Line: v.Location.StartLine, Commit: v.Location.Commit.Sha,
 				Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
 			}
-			if x.Name == "" { // name is optional in the schema and trivy omits it
+			secret := p.name == "secret_detection"
+			if secret {
+				x.Description = ""
+			}
+			if x.Name == "" && !secret { // name is optional in the schema and trivy omits it
 				x.Name = truncate(firstLine(v.Description), 120)
 			}
 			for _, id := range v.Identifiers {
@@ -334,6 +345,9 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 			}
 			if x.Name == "" {
 				x.Name = firstNonEmpty(x.CVE, x.Package)
+			}
+			if x.Name == "" && secret {
+				x.Name = "Secret"
 			}
 			buckets[k] = append(buckets[k], x)
 		}

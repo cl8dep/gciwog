@@ -51,7 +51,7 @@ export interface PerformanceSubject {
 }
 
 export interface Vulnerability {
-  severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; file?: string; description?: string; solution?: string
+  severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; file?: string; line?: number; commit?: string; description?: string; solution?: string
   identifiers?: { type: string; name?: string; value: string; url?: string }[]; links?: { name?: string; url: string }[]
 }
 
