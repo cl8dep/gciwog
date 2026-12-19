@@ -102,7 +102,7 @@ const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
   if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
-  t.push(['security', 'Security'], ['artifacts', 'Artifacts'], ['coverage', 'Coverage']);
+  t.push(['security', 'Security'], ['coverage', 'Coverage'], ['artifacts', 'Artifacts']);
   return t;
 });
 
