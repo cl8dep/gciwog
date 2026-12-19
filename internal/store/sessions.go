@@ -38,3 +38,15 @@ func (s *Store) DeleteSession(id string) error { return s.db.Delete(&sessionRow{
 func (s *Store) DeleteExpiredSessions(now time.Time) error {
 	return s.db.Where("expires <= ?", now.UnixMilli()).Delete(&sessionRow{}).Error
 }
+
+func (s *Store) LoginSessions(login string, now time.Time) ([]auth.Session, error) {
+	var rows []sessionRow
+	if err := s.db.Where("login = ? AND expires > ?", login, now.UnixMilli()).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]auth.Session, len(rows))
+	for i, r := range rows {
+		out[i] = auth.Session{ID: r.ID, Login: r.Login, Name: r.Name, Repos: r.Repos, Expires: r.Expires}
+	}
+	return out, nil
+}

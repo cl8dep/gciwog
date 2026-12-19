@@ -1,0 +1,212 @@
+package coordinator_test
+
+import (
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gciwog/internal/coordinator"
+	"gciwog/internal/forge"
+	"gciwog/internal/pipeline"
+)
+
+const otherCI = `
+build: {script: [b], artifacts: {paths: [a.txt]}}
+secret: {script: [s], artifacts: {paths: [a.txt]}}
+`
+
+const consumerCI = "use: {script: [x], needs: [{project: acme/other, job: build, ref: main, artifacts: true}]}\n"
+
+type proj struct {
+	t   *testing.T
+	srv *coordinator.Server
+	f   *fakeForge
+	r   runner
+	n   int // pipelines so far
+}
+
+func (p *proj) push(repo, ref string, author *forge.Author) {
+	p.f.mu.Lock()
+	p.f.event = &forge.Event{Repo: repo, Ref: ref, Sha: "abc123", Author: author}
+	p.f.mu.Unlock()
+	p.r.do("POST", "/hooks/fake", "", nil, nil)
+	p.n++
+	waitReady(p.t, p.srv, p.n)
+}
+
+// run takes the jobs of the newest pipeline and finishes them as states say, uploading an artifact for each success.
+func (p *proj) run(states ...string) []*takenJob {
+	var out []*takenJob
+	for _, st := range states {
+		j := p.r.take()
+		if j == nil {
+			p.t.Fatal("no job to run")
+		}
+		if st == "success" {
+			upload(p.r, j, "a.txt")
+		}
+		p.r.finish(j, st)
+		out = append(out, j)
+	}
+	return out
+}
+
+func (p *proj) state(job string) (state string) {
+	p.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		if j := ps[len(ps)-1].Job(job); j != nil {
+			state = j.State
+		}
+	})
+	return
+}
+
+func (p *proj) lastTrace(job string) (tr string) {
+	p.srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) { tr = string(ps[len(ps)-1].Job(job).Trace) })
+	return
+}
+
+func newProj(t *testing.T, consumer string) *proj {
+	f := &fakeForge{config: consumer, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	return &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+}
+
+func TestNeedsProjectLatestSuccessAndToken(t *testing.T) {
+	p := newProj(t, consumerCI)
+	p.push("acme/other", "main", nil)
+	first := p.run("success", "success") // build, secret
+	p.push("acme/other", "main", nil)
+	p.run("failed", "failed") // newer, but not successful
+	p.push("acme/other", "dev", nil)
+	p.run("success", "success") // another ref
+	p.push("acme/app", "main", nil)
+
+	use := p.r.take()
+	if use == nil || len(use.Dependencies) != 1 || use.Dependencies[0].ID != first[0].ID {
+		t.Fatalf("dependencies: %+v", use)
+	}
+	d := use.Dependencies[0]
+	if resp := p.r.do("GET", "/api/v4/jobs/"+itoa(d.ID)+"/artifacts", d.Token, nil, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("download: %d", resp.StatusCode)
+	}
+	// The token reaches the job it needs and nothing else of that project, nor the other refs.
+	for name, id := range map[string]int64{"other job": first[1].ID, "failed run": first[0].ID + 2, "other ref": first[0].ID + 4} {
+		if resp := p.r.do("GET", "/api/v4/jobs/"+itoa(id)+"/artifacts", use.Token, nil, nil); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: %d", name, resp.StatusCode)
+		}
+	}
+	// A job that does not need anything gets nothing.
+	if resp := p.r.do("GET", "/api/v4/jobs/"+itoa(first[0].ID)+"/artifacts", first[1].Token, nil, nil); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("finished job token: %d", resp.StatusCode)
+	}
+}
+
+func TestNeedsProjectNoSuccessfulRun(t *testing.T) {
+	p := newProj(t, consumerCI)
+	p.push("acme/other", "main", nil)
+	p.run("failed", "success")
+	p.push("acme/app", "main", nil)
+	if j := p.r.take(); j != nil {
+		t.Fatalf("started: %+v", j)
+	}
+	if st := p.state("use"); st != "failed" || !strings.Contains(p.lastTrace("use"), "no successful run") {
+		t.Fatalf("state %s, trace %q", st, p.lastTrace("use"))
+	}
+}
+
+func TestNeedsProjectExpiredArtifacts(t *testing.T) {
+	p := newProj(t, consumerCI)
+	p.push("acme/other", "main", nil)
+	p.run("success", "success")
+	p.srv.ExpireArtifacts(time.Now().Add(365 * 24 * time.Hour))
+	p.push("acme/app", "main", nil)
+	if j := p.r.take(); j != nil || !strings.Contains(p.lastTrace("use"), "expired") {
+		t.Fatalf("job %+v, trace %q", j, p.lastTrace("use"))
+	}
+}
+
+func TestNeedsProjectCurrentProjectOtherRef(t *testing.T) {
+	p := newProj(t, `
+build: {script: [b], artifacts: {paths: [a.txt]}, rules: [{if: '$CI_COMMIT_BRANCH == "dev"'}]}
+use:
+  script: [x]
+  needs: [{project: $CI_PROJECT_PATH, job: build, ref: dev, artifacts: true}]
+  rules: [{if: '$CI_COMMIT_BRANCH == "main"'}]
+`)
+	p.push("acme/app", "dev", nil)
+	built := p.run("success")
+	p.push("acme/app", "main", nil)
+	if use := p.r.take(); use == nil || len(use.Dependencies) != 1 || use.Dependencies[0].ID != built[0].ID {
+		t.Fatalf("dependencies: %+v", use)
+	}
+}
+
+func TestNeedsProjectPermission(t *testing.T) {
+	login := fakeLogin{
+		"ana":  {Login: "ana", Name: "Ana", Repos: map[string]forge.Access{"acme/app": forge.Read, "acme/other": forge.Read}},
+		"zoe":  {Login: "zoe", Name: "Zoe", Repos: map[string]forge.Access{"acme/app": forge.Write}},
+		"root": {Login: "root", Name: "Root"},
+	}
+	f := &fakeForge{config: consumerCI, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, login, []string{"root"})
+	signIn(t, ts.URL, "ana")
+	signIn(t, ts.URL, "zoe")
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	p.push("acme/other", "main", &forge.Author{Name: "zoe"})
+	p.run("success", "success")
+
+	for _, c := range []struct {
+		who     *forge.Author
+		allowed bool
+	}{
+		{&forge.Author{Name: "ana"}, true},
+		{&forge.Author{Name: "root"}, true}, // admin who never signed in
+		{&forge.Author{Name: "zoe"}, false}, // cannot read acme/other
+		{&forge.Author{Name: "ghost"}, false},
+		{nil, false},
+	} {
+		p.push("acme/app", "main", c.who)
+		j := p.r.take()
+		if (j != nil) != c.allowed {
+			t.Errorf("author %+v: job %+v, want started %v", c.who, j, c.allowed)
+		}
+		if !c.allowed && !strings.Contains(p.lastTrace("use"), "cannot read that project") {
+			t.Errorf("author %+v: trace %q", c.who, p.lastTrace("use"))
+		}
+		if j != nil {
+			p.r.finish(j, "success")
+		}
+	}
+}
+
+func TestNeedsProjectParse(t *testing.T) {
+	ctx := &pipeline.Context{Vars: map[string]string{"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "CI_PROJECT_PATH": "acme/app"}}
+	const ok = "{project: $CI_PROJECT_PATH, job: build, ref: dev, artifacts: true}"
+	jobs, err := pipeline.Parse([]byte("a: {script: [x], needs: ["+ok+"]}\n"), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := jobs[0].Needs[0]; n.Project != "acme/app" || n.Job != "build" || n.Ref != "dev" || !n.Artifacts {
+		t.Fatalf("need: %+v", n)
+	}
+	if _, err := pipeline.Parse([]byte("a: {script: [x], needs: ["+strings.Repeat(ok+",", 5)+"]}\n"), ctx); err != nil {
+		t.Errorf("five entries: %v", err)
+	}
+	for name, yml := range map[string]string{
+		"six entries":      "a: {script: [x], needs: [" + strings.Repeat(ok+",", 6) + "]}",
+		"artifacts false":  "a: {script: [x], needs: [{project: p/q, job: b, ref: main, artifacts: false}]}",
+		"no artifacts":     "a: {script: [x], needs: [{project: p/q, job: b, ref: main}]}",
+		"no ref":           "a: {script: [x], needs: [{project: p/q, job: b, artifacts: true}]}",
+		"no job":           "a: {script: [x], needs: [{project: p/q, ref: main, artifacts: true}]}",
+		"empty variable":   "a: {script: [x], needs: [{project: $NOPE, job: b, ref: main, artifacts: true}]}",
+		"optional":         "a: {script: [x], needs: [{project: p/q, job: b, ref: main, artifacts: true, optional: true}]}",
+		"with pipeline":    "a: {script: [x], needs: [{project: p/q, pipeline: 5, job: b, ref: main, artifacts: true}]}",
+		"in a trigger job": "a: {trigger: {include: [{local: c.yml}]}, needs: [{project: p/q, job: b, ref: main, artifacts: true}]}",
+	} {
+		if _, err := pipeline.Parse([]byte(yml), ctx); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

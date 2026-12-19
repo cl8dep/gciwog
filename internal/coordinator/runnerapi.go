@@ -97,7 +97,7 @@ func dependencies(j *pipeline.Job) []*pipeline.Job {
 		}
 	case j.Needs != nil:
 		for _, n := range j.Needs {
-			if o := p.Job(n.Job); o != nil && n.Artifacts && n.Pipeline == 0 {
+			if o := p.Job(n.Job); o != nil && n.Artifacts && !n.Remote() {
 				out = append(out, o)
 			}
 		}

@@ -1,6 +1,7 @@
 package coordinator
 
 import (
+	"errors"
 	"fmt"
 
 	"gciwog/internal/pipeline"
@@ -49,6 +50,14 @@ func (s *Server) checkCross(p *pipeline.Pipeline) error {
 func (s *Server) crossDeps(j *pipeline.Job) ([]*pipeline.Job, error) {
 	var out []*pipeline.Job
 	for _, n := range j.Needs {
+		if n.Project != "" {
+			t, err := s.projectDep(j.Pipeline, n)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, t)
+			continue
+		}
 		if n.Pipeline == 0 {
 			continue
 		}
@@ -81,13 +90,66 @@ func (s *Server) crossTarget(p *pipeline.Pipeline, n pipeline.Need) *pipeline.Jo
 	return t.Job(n.Job)
 }
 
-// mayDownload tells whether running job o may download the archive of t: t is in o's pipeline, or o needs it
-// from another pipeline of its hierarchy. Call it with the lock held.
+// projectDep is the latest successful run of the job n names in another project, if p's author may read it.
+// Call it with the lock held.
+func (s *Server) projectDep(p *pipeline.Pipeline, n pipeline.Need) (*pipeline.Job, error) {
+	what := fmt.Sprintf("needs project %s job %s ref %s", n.Project, n.Job, n.Ref)
+	if err := s.authorize(p, n.Project); err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	t := s.latestSuccess(p.ForgeName, n)
+	switch {
+	case t == nil:
+		return nil, fmt.Errorf("%s: no successful run", what)
+	case t.Archive() == nil:
+		return nil, fmt.Errorf("%s: the artifacts of its latest successful run expired", what)
+	}
+	return t, nil
+}
+
+// authorize checks that the person who ran p can read repo. Pipelines that came from a fork nobody approved
+// and pipelines with no known author cannot, unless nobody signs in (then everyone is admin) or repo is p's own.
+func (s *Server) authorize(p *pipeline.Pipeline, repo string) error {
+	a := p.Event.Author
+	switch {
+	case repo == p.Event.Repo || s.canRead == nil:
+		return nil
+	case !p.Trusted():
+		return errors.New("a pipeline from a fork that nobody approved cannot read other projects' artifacts")
+	case a == nil || !s.canRead(a.Name, repo):
+		return errors.New("the user who ran the pipeline cannot read that project (they must have signed in with access to it)")
+	}
+	return nil
+}
+
+// fromRef tells whether t's pipeline is a plain pipeline of repo's ref: not a child, merge request or fork pipeline.
+func fromRef(p *pipeline.Pipeline, forgeName string, n pipeline.Need) bool {
+	return p.ForgeName == forgeName && p.Event.Repo == n.Project && p.Event.Ref == n.Ref &&
+		p.Source != "parent_pipeline" && p.Event.MergeRequest == nil && p.Event.Fork == ""
+}
+
+// latestSuccess is the job n names in the newest pipeline of that project and ref where it succeeded.
+func (s *Server) latestSuccess(forgeName string, n pipeline.Need) *pipeline.Job {
+	var best *pipeline.Job
+	for _, q := range s.pipelines {
+		if j := q.Job(n.Job); j != nil && j.State == pipeline.Success && fromRef(q, forgeName, n) && (best == nil || q.ID > best.Pipeline.ID) {
+			best = j
+		}
+	}
+	return best
+}
+
+// mayDownload tells whether running job o may download the archive of t: t is in o's pipeline, a
+// needs:pipeline:job target in o's hierarchy, or a successful run of a needs:project entry of o (the
+// same project, ref and job name, whatever newer runs appeared since o started). Call it with the lock held.
 func (s *Server) mayDownload(o, t *pipeline.Job) bool {
 	if o.Pipeline == t.Pipeline {
 		return true
 	}
 	for _, n := range o.Needs {
+		if n.Project != "" && n.Job == t.Name && t.State == pipeline.Success && fromRef(t.Pipeline, o.Pipeline.ForgeName, n) && s.authorize(o.Pipeline, n.Project) == nil {
+			return true
+		}
 		if n.Pipeline == t.Pipeline.ID && n.Job == t.Name && n.Artifacts && s.crossTarget(o.Pipeline, n) == t {
 			return true
 		}

@@ -25,6 +25,8 @@ type Sessions interface {
 	// Session returns the session with id, or nil when there is none or it expired.
 	Session(id string) (*Session, error)
 	DeleteSession(id string) error
+	// LoginSessions returns the sessions of login that did not expire.
+	LoginSessions(login string, now time.Time) ([]Session, error)
 	DeleteExpiredSessions(now time.Time) error
 }
 

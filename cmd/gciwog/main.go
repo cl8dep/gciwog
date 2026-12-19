@@ -189,7 +189,11 @@ func main() {
 		slog.Warn("no admins in the settings: nobody can manage runners")
 	}
 	go a.ExpireSessions()
-	srv, err := coordinator.New(coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st})
+	opts := coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st}
+	if a.Enabled() {
+		opts.CanRead = a.CanRead
+	}
+	srv, err := coordinator.New(opts)
 	if err != nil {
 		log.Fatal(err)
 	}

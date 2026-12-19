@@ -237,19 +237,21 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := coordinator.New(coordinator.Options{
-		PublicURL: "http://ci", ArtifactsDir: artifacts, Forges: map[string]forge.Forge{"fake": f}, Store: st,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mux := gin.New()
-	srv.Routes(mux)
 	var logins map[string]forge.Login
 	if login != nil {
 		logins = map[string]forge.Login{"test": login}
 	}
 	a := auth.New(logins, st, admins, "http://ci")
+	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifacts, Forges: map[string]forge.Forge{"fake": f}, Store: st}
+	if a.Enabled() {
+		opts.CanRead = a.CanRead
+	}
+	srv, err := coordinator.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := gin.New()
+	srv.Routes(mux)
 	a.Routes(mux)
 	api.Routes(mux, st, srv, a, nil)
 	ts := httptest.NewServer(mux)

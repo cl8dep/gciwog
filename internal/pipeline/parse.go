@@ -578,10 +578,19 @@ func buildJob(in instance, n, def *yaml.Node, topVars map[string]string, topRaw 
 			if err != nil {
 				return nil, fmt.Errorf("needs: %w", err)
 			}
-			if trigger && nd.Pipeline != 0 {
-				return nil, fmt.Errorf("needs: pipeline cannot be used in a trigger job")
+			if trigger && nd.Remote() {
+				return nil, fmt.Errorf("needs: pipeline and project cannot be used in a trigger job")
 			}
 			j.Needs = append(j.Needs, nd)
+		}
+		projects := 0
+		for _, n := range j.Needs {
+			if n.Project != "" {
+				projects++
+			}
+		}
+		if projects > maxProjectNeeds {
+			return nil, fmt.Errorf("needs: at most %d project entries", maxProjectNeeds)
 		}
 	}
 	if c.Dependencies != nil {
@@ -1077,8 +1086,14 @@ func need(x *yaml.Node, vars map[string]string) (Need, error) {
 		return n, nil
 	case yaml.MappingNode:
 		keys := []string{"pipeline", "job", "artifacts", "optional", "parallel"}
+		if mapGet(x, "project") != nil {
+			keys = []string{"project", "job", "ref", "artifacts"}
+		}
 		if bad := unsupported(x, keys); len(bad) > 0 {
 			return Need{}, supportedErr("", bad, keys)
+		}
+		if mapGet(x, "project") != nil {
+			return projectNeed(x, vars)
 		}
 		if j := mapGet(x, "job"); j != nil {
 			n.Job = j.Value
@@ -1118,6 +1133,24 @@ func need(x *yaml.Node, vars map[string]string) (Need, error) {
 	}
 	return Need{}, fmt.Errorf("each entry must be a job name or {job: ...}")
 }
+
+// projectNeed reads needs:project, where project, job, ref and artifacts: true are all required.
+func projectNeed(x *yaml.Node, vars map[string]string) (Need, error) {
+	n := Need{Artifacts: true}
+	for key, dst := range map[string]*string{"project": &n.Project, "job": &n.Job, "ref": &n.Ref} {
+		v := mapGet(x, key)
+		if v == nil || expand(v.Value, vars) == "" {
+			return Need{}, fmt.Errorf("project needs %s", key)
+		}
+		*dst = expand(v.Value, vars)
+	}
+	if a := mapGet(x, "artifacts"); a == nil || a.Value != "true" {
+		return Need{}, fmt.Errorf("project needs artifacts: true")
+	}
+	return n, nil
+}
+
+const maxProjectNeeds = 5
 
 var slugChars = regexp.MustCompile(`[^a-z0-9]+`)
 
@@ -1211,8 +1244,8 @@ func checkNeeds(jobs []*Job) error {
 		if j.Needs != nil {
 			kept := []Need{}
 			for _, n := range j.Needs {
-				if n.Pipeline != 0 {
-					kept = append(kept, n) // another pipeline: the coordinator resolves it
+				if n.Remote() {
+					kept = append(kept, n) // another pipeline or project: the coordinator resolves it
 					continue
 				}
 				names := resolve(n.Job, n.instances)
@@ -1255,7 +1288,7 @@ func checkNeeds(jobs []*Job) error {
 		}
 		state[j.Name] = 1
 		for _, n := range j.Needs {
-			if n.Pipeline != 0 {
+			if n.Remote() {
 				continue
 			}
 			if err := visit(byName[n.Job]); err != nil {
