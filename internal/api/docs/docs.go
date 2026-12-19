@@ -1273,12 +1273,39 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PipelineArtifact": {
+            "type": "object",
+            "properties": {
+                "expire_at": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "job_id": {
+                    "type": "integer"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
         "api.PipelineDetail": {
             "type": "object",
             "properties": {
                 "approval": {
                     "description": "waiting or approved, for a pipeline from a fork that needed it",
                     "type": "string"
+                },
+                "artifacts": {
+                    "description": "Of the current jobs, archive first, expired ones left out",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PipelineArtifact"
+                    }
                 },
                 "author": {
                     "description": "Who triggered the pipeline",
