@@ -22,7 +22,7 @@
 
 ## See it in action
 
-This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://gciwog.araelespinosa.dev)**, next to GitHub Actions. The instance is [read-only](https://github.com/cl8dep/gciwog/wiki/Configuration#read-only-mode): anyone can browse the pipelines, jobs and logs without signing in.
+This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://gciwog.araelespinosa.dev)**, and it is the only CI the repository has. The instance is [read-only](https://github.com/cl8dep/gciwog/wiki/Configuration#read-only-mode): anyone can browse the pipelines, jobs and logs without signing in.
 
 > It runs on a small free-tier test VM with no uptime guarantee. It may be slow, down or reset at any time, and its history is not kept. Do not rely on it for anything but a look.
 
