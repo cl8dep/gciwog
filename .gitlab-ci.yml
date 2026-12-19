@@ -1,0 +1,44 @@
+# The same checks as .github/workflows/ci.yml, run by gciwog itself: on every pull request and
+# push to main. The server embeds the built web app, so the app is built first and handed over
+# as an artifact.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+stages: [web, server]
+
+web:
+  stage: web
+  image: node:24
+  cache:
+    key:
+      files: [web/pnpm-lock.yaml]
+    paths: [.pnpm-store/]
+  script:
+    - corepack enable
+    - cd web
+    - pnpm config set store-dir "$CI_PROJECT_DIR/.pnpm-store"
+    - pnpm install --frozen-lockfile
+    - pnpm test
+    - pnpm build
+  artifacts:
+    paths: [web/dist/]
+    expire_in: 1 day
+
+server:
+  stage: server
+  image: golang:1.27.4
+  needs: [web]
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+    GOCACHE: $CI_PROJECT_DIR/.go-build
+  cache:
+    key:
+      files: [go.sum]
+    paths: [.go/pkg/mod/, .go-build/]
+  script:
+    # Only tracked files: the module cache lives in the project dir and must not be checked.
+    - test -z "$(gofmt -l $(git ls-files '*.go'))" || { gofmt -l $(git ls-files '*.go'); exit 1; }
+    - go vet ./...
+    - go test ./...
