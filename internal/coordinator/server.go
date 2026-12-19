@@ -697,14 +697,16 @@ func (s *Server) Play(id int64, actor *forge.Author) error {
 	j.Actor = actor
 	j.State, j.When = pipeline.Pending, "on_success" // its upstream already passed
 	s.save(j)
-	var started []change
+	slog.Info(fmt.Sprintf("job %d (%s) started by hand", j.ID, j.Name))
 	if j.Spec.Trigger != nil {
-		started = s.advance(j.Pipeline) // a trigger job starts from advance, not when a runner asks
+		// A trigger job starts from advance, not when a runner asks, so only what advance did is reported.
+		started := s.advance(j.Pipeline)
+		s.mu.Unlock()
+		s.reportAll(started)
+		return nil
 	}
 	pid, pstatus := j.Pipeline.ID, j.Pipeline.Status()
 	s.mu.Unlock()
-	s.reportAll(started)
-	slog.Info(fmt.Sprintf("job %d (%s) started by hand", j.ID, j.Name))
 	s.report(j, pipeline.Pending)
 	s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: pid, Name: j.Name, Status: pipeline.Pending})
 	s.bus.publish("pipeline", pipelineEvent{ID: pid, Status: pstatus})

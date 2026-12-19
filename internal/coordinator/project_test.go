@@ -516,11 +516,32 @@ func TestTriggerProjectPlayedByActor(t *testing.T) {
 		j := lastJob(srv, "go2")
 		srv.Read(func([]*pipeline.Pipeline, map[int64]*pipeline.Job) { state = j.State })
 		if state == "success" {
-			return
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("trigger played by a user with access: %s", state)
+	if state != "success" {
+		t.Fatalf("trigger played by a user with access: %s", state)
+	}
+	// The child keeps the parent's author for attribution, and its jobs carry the actor for access.
+	srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		child := ps[len(ps)-1]
+		if child.Event.Repo != "acme/other" || child.Event.Author == nil || child.Event.Author.Login != "zoe" {
+			t.Errorf("child pipeline: %s author %+v", child.Event.Repo, child.Event.Author)
+		}
+		for _, cj := range child.Jobs {
+			if cj.Actor == nil || cj.Actor.Login != "ana" {
+				t.Errorf("child job %s actor %+v", cj.Name, cj.Actor)
+			}
+		}
+	})
+	// A played trigger reports running and then its result, never pending after running.
+	f.mu.Lock()
+	got := strings.Join(f.statuses, " ")
+	f.mu.Unlock()
+	if i := strings.Index(got, "go2=running"); i < 0 || strings.Contains(got[i:], "go2=pending") {
+		t.Errorf("pending after running: %s", got)
+	}
 }
 
 // The actor survives a restart and automatic retries, and a forge mismatch is named in the trace.

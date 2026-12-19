@@ -205,7 +205,7 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 			if err != nil {
 				return fmt.Errorf("project %s: %w", t.Project, err)
 			}
-			ev.Author = who // whoever triggered the parent triggers this one too, as in GitLab
+			ev.Author = parent.Event.Author // whoever triggered the parent triggers this one too, as in GitLab; the actor only decides access
 			child.Event, child.CloneURL = ev, ""
 			if data, err = parent.Forge.ReadFile(ev, ConfigPath); err != nil {
 				return fmt.Errorf("project %s: %s: %w", t.Project, ConfigPath, err)
@@ -215,6 +215,9 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 		cfg, err := pipeline.ParseConfig(data, ctx)
 		if err == nil {
 			child.Apply(cfg)
+			for _, cj := range child.Jobs {
+				cj.Actor = actor // the child's own needs:project checks use the actor's access too
+			}
 		}
 		return err
 	}()
