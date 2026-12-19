@@ -9,13 +9,16 @@ import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
 import RepoName from '../components/RepoName.vue';
 import Sha from '../components/Sha.vue';
-import { active, ago, clock, fromNow, long, stamp, words } from '../format.ts';
+import { active, ago, clock, fromNow, live, long, stamp, words } from '../format.ts';
+import { useTicker } from '../now.ts';
 import { ansi, base64Bytes, flattenSteps, parseSteps } from '../log.ts';
 import { useEvents } from '../useEvents.ts';
 
 const route = useRoute();
 const id = route.params.id as string;
 const j = ref<JobDetail>();
+const loadedAt = ref(Date.now());
+useTicker(() => !!j.value && active(j.value.status));
 const failed = ref('');
 
 // Log window: at most 2 MB of raw log bytes in memory. Older content is evicted on scroll.
@@ -119,6 +122,7 @@ async function run() {
         : await get<Trace>(`/jobs/${id}/trace?offset=${-CHUNK}`);
     const follow = atBottom();
     j.value = data;
+    loadedAt.value = Date.now();
     error.value = null;
     if (t) {
       if (!initialized) {
@@ -533,7 +537,7 @@ const logState = computed(() => {
             </div>
             <div>
               <p v-for="[title, value] in [
-                  ['Duration', j.started ? long(j.duration) : ''],
+                  ['Duration', j.started ? long(live(j.duration, loadedAt, active(j.status))) : ''],
                   ['Finished', j.finished ? ago(j.finished) : ''],
                   ['Queued', long(j.queued)],
                   ['Runner', j.runner ? `#${j.runner.id} (${j.runner.name})` : ''],

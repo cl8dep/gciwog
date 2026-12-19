@@ -11,7 +11,8 @@ import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
-import { active, ago, clock, label, long, stamp } from '../format.ts';
+import { active, ago, clock, label, live, long, stamp } from '../format.ts';
+import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
 import { leafCrumb } from '../crumb.ts';
 import { useEvents } from '../useEvents.ts';
@@ -20,6 +21,9 @@ const route = useRoute();
 const router = useRouter();
 const id = route.params.id as string;
 const p = ref<PipelineDetail>();
+const loadedAt = ref(Date.now());
+const running = computed(() => !!p.value && active(p.value.status));
+useTicker(() => running.value);
 const failed = ref('');
 const rows = computed(() => p.value?.jobs.map((job) => ({ job, pipeline: p.value! })) ?? []);
 
@@ -118,6 +122,7 @@ const error = ref<HttpError | null>(null);
 async function run() {
   try {
     p.value = await get<PipelineDetail>(`/pipelines/${id}`);
+    loadedAt.value = Date.now();
     error.value = null;
   } catch (e) {
     if (e instanceof HttpError) error.value = e;
@@ -219,7 +224,7 @@ async function act(path: string) {
         <div>
           <div class="gl-inline-block">
             <span class="gl-ml-2"><Icon name="pipeline" cls="s16 gl-fill-current" /> {{ p.job_count }} jobs</span>
-            <span v-if="p.duration" class="gl-ml-2"><Icon name="timer" cls="s16 gl-fill-current" /> {{ long(p.duration) }}</span>
+            <span v-if="p.duration" class="gl-ml-2"><Icon name="timer" cls="s16 gl-fill-current" /> {{ long(live(p.duration, loadedAt, running)) }}</span>
           </div>
         </div>
       </div>
