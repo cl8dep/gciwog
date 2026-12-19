@@ -1413,6 +1413,15 @@ func TestRunnersChangedByAnotherProcess(t *testing.T) {
 	if code := verify(); code != http.StatusOK {
 		t.Fatalf("a runner created by another process: %d", code)
 	}
+	// A polling runner's contact reaches the store, which the runners page reads.
+	before, _ := other.RunnerByToken(token)
+	time.Sleep(5 * time.Millisecond)
+	srv.AgeRunnerContacts()
+	verify()
+	if after, _ := other.RunnerByToken(token); !after.Contacted.After(before.Contacted) {
+		t.Errorf("contact not saved: %v, then %v", before.Contacted, after.Contacted)
+	}
+
 	if err := other.DeleteRunner(rn.ID); err != nil {
 		t.Fatal(err)
 	}

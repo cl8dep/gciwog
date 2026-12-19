@@ -241,10 +241,11 @@ const runnerTTL = time.Minute
 
 type cachedRunner struct {
 	*store.Runner
-	loaded time.Time
+	loaded, saved time.Time // when it was read from the store, and when its contact was last saved
 }
 
-// runner authenticates a runner request and records the contact. Call it with the lock held.
+// runner authenticates a runner request and records the contact. Call it without the lock: it may
+// read the store, and requests with made-up tokens must not hold up the coordinator.
 func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, *runnerRequest) {
 	var req runnerRequest
 	json.NewDecoder(r.Body).Decode(&req)
@@ -252,28 +253,39 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return nil, nil
 	}
+	s.runnersMu.Lock()
 	c, ok := s.runners[req.Token]
+	s.runnersMu.Unlock()
 	if !ok || time.Since(c.loaded) > runnerTTL {
 		rn, err := s.store.RunnerByToken(req.Token)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			slog.Error(fmt.Sprintf("looking up a runner: %v", err))
+			http.Error(w, "storage error", http.StatusInternalServerError)
 			return nil, nil
 		}
+		s.runnersMu.Lock()
 		if rn == nil {
 			delete(s.runners, req.Token)
-			http.Error(w, "403 Forbidden", http.StatusForbidden)
-			return nil, nil
+		} else {
+			saved := rn.Contacted
+			if ok && c.Contacted.After(rn.Contacted) {
+				rn.Contacted = c.Contacted // saved at most every runnerTTL/2, so memory can be newer
+			}
+			s.runners[req.Token] = cachedRunner{rn, time.Now(), saved}
 		}
-		if ok && c.Contacted.After(rn.Contacted) {
-			rn.Contacted = c.Contacted // saved at most every runnerTTL/2, so memory can be newer
-		}
-		c = cachedRunner{rn, time.Now()}
-		s.runners[req.Token] = c
+		s.runnersMu.Unlock()
 	}
+	s.runnersMu.Lock()
+	defer s.runnersMu.Unlock()
+	c = s.runners[req.Token]
 	rn := c.Runner
-	// Persist at most every 30 seconds: runners poll every few seconds, and the runners
-	// page reads the store and shows a runner online for a minute after its last contact.
-	persist := time.Since(rn.Contacted) > runnerTTL/2 || rn.Version != req.Info.Version
+	if rn == nil { // unknown, or deleted meanwhile
+		http.Error(w, "403 Forbidden", http.StatusForbidden)
+		return nil, nil
+	}
+	// Save at most every 30 seconds: runners poll every few seconds, and the runners page reads
+	// the store and shows a runner online for a minute after its last contact.
+	persist := time.Since(c.saved) > runnerTTL/2 || rn.Version != req.Info.Version
 	rn.Contacted = time.Now()
 	if req.Info.Version != "" {
 		rn.Version, rn.Executor = req.Info.Version, req.Info.Executor
@@ -281,6 +293,8 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 	}
 	rn.IP = clientIP(r)
 	if persist {
+		c.saved = rn.Contacted
+		s.runners[req.Token] = c
 		if err := s.store.UpdateRunnerContact(rn); err != nil {
 			slog.Info(fmt.Sprintf("runner %d: saving contact: %v", rn.ID, err))
 		}
@@ -305,10 +319,7 @@ func clientIP(r *http.Request) string {
 func (s *Server) runnerAPI(rt gin.IRouter) {
 	rt.POST("/runners/verify", func(c *gin.Context) {
 		w := c.Writer
-		r := c.Request
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		rn, _ := s.runner(w, r)
+		rn, _ := s.runner(w, c.Request)
 		if rn == nil {
 			return
 		}
@@ -319,10 +330,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 	// gitlab-runner unregister: the runner removes itself.
 	rt.DELETE("/runners", func(c *gin.Context) {
 		w := c.Writer
-		r := c.Request
-		s.mu.Lock()
-		rn, _ := s.runner(w, r)
-		s.mu.Unlock()
+		rn, _ := s.runner(w, c.Request)
 		if rn == nil {
 			return
 		}
@@ -336,10 +344,7 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 	// Runner managers (one per machine sharing a token) are not tracked, so there is nothing to remove.
 	rt.DELETE("/runners/managers", func(c *gin.Context) {
 		w := c.Writer
-		r := c.Request
-		s.mu.Lock()
-		rn, _ := s.runner(w, r)
-		s.mu.Unlock()
+		rn, _ := s.runner(w, c.Request)
 		if rn != nil {
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -348,12 +353,11 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 	rt.POST("/jobs/request", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request
-		s.mu.Lock()
 		rn, _ := s.runner(w, r)
 		if rn == nil {
-			s.mu.Unlock()
 			return
 		}
+		s.mu.Lock()
 		j := s.next(rn)
 		if j != nil {
 			j.State, j.Started, j.Seen, j.RunnerID = pipeline.Running, time.Now(), time.Now(), rn.ID

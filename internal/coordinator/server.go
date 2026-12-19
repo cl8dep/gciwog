@@ -50,6 +50,7 @@ type Server struct {
 	jobs           map[int64]*pipeline.Job
 	lastPipelineID int64
 	lastJobID      int64
+	runnersMu      sync.Mutex
 	runners        map[string]cachedRunner // by token, reloaded from the store after runnerTTL
 
 	bcast logBroadcaster
@@ -644,8 +645,8 @@ func (s *Server) DeleteRunner(id int64) error {
 	if err := s.store.DeleteRunner(id); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.runnersMu.Lock()
+	defer s.runnersMu.Unlock()
 	for t, c := range s.runners {
 		if c.ID == id {
 			delete(s.runners, t)
