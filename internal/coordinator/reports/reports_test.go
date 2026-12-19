@@ -365,3 +365,14 @@ func TestCoverageParserCapsFilesButNotTotals(t *testing.T) {
 		t.Errorf("the capped list must keep the least covered: %+v", c.Files[0])
 	}
 }
+
+func TestCoberturaInnerClassesShareTheirFileLines(t *testing.T) {
+	c := parseCoverage(t, "cobertura", `<coverage><packages><package><classes>
+<class name="Outer" filename="Outer.java"><lines><line number="1" hits="0"/><line number="2" hits="1"/></lines></class>
+<class name="Outer$Inner" filename="Outer.java"><lines><line number="1" hits="3"/></lines></class>
+<class name="Nameless"><lines><line number="1" hits="1"/></lines></class>
+</classes></package></packages></coverage>`)
+	if c.LinesValid != 2 || c.LinesCovered != 2 || len(c.Files) != 1 || c.Files[0].Valid != 2 {
+		t.Errorf("shared lines counted once, covered if any class hit them: %+v", c)
+	}
+}

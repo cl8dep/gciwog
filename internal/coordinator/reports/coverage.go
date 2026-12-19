@@ -58,6 +58,7 @@ func (p coverageParser) Parse(r io.Reader) (any, error) {
 	}
 	cov := &Coverage{Files: []CoverageFile{}}
 	files := map[string]*CoverageFile{}
+	hits := map[string]map[int]bool{} // Cobertura: classes of one file (inner classes) share its lines
 	var stack []string
 	seen := false
 	var pkg, source string // JaCoCo: current package and sourcefile; Cobertura: current class file
@@ -94,11 +95,14 @@ func (p coverageParser) Parse(r io.Reader) (any, error) {
 			case p.name == "cobertura" && t.Name.Local == "class":
 				source = attr(t, "filename")
 			case p.name == "cobertura" && t.Name.Local == "line" && parent == "lines" && len(stack) >= 3 && stack[len(stack)-3] == "class":
-				f := file(source)
-				f.Valid++
-				if num(t, "hits") > 0 {
-					f.Covered++
+				if source == "" {
+					break
 				}
+				if hits[source] == nil {
+					hits[source] = map[int]bool{}
+				}
+				n := num(t, "number")
+				hits[source][n] = hits[source][n] || num(t, "hits") > 0
 			case p.name == "jacoco" && t.Name.Local == "package":
 				pkg = attr(t, "name")
 			case p.name == "jacoco" && t.Name.Local == "sourcefile":
@@ -120,6 +124,15 @@ func (p coverageParser) Parse(r io.Reader) (any, error) {
 	}
 	if !seen {
 		return nil, fmt.Errorf("empty %s report", want)
+	}
+	for name, lines := range hits {
+		f := file(name)
+		f.Valid = len(lines)
+		for _, covered := range lines {
+			if covered {
+				f.Covered++
+			}
+		}
 	}
 	for _, f := range files {
 		if f.Valid == 0 {
