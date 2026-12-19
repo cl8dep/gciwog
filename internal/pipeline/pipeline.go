@@ -163,7 +163,7 @@ type Pipeline struct {
 	Created    time.Time
 	Ready      bool              // pending statuses were sent, so jobs may start
 	Jobs       []*Job            // retried attempts stay, marked Retried
-	Source     string            // push, parent_pipeline (child) or pipeline (multi-project)
+	Source     string            // push, merge_request_event, web, trigger, parent_pipeline (child) or pipeline (multi-project)
 	ParentJob  int64             // the trigger job that started it, 0 for none
 	Variables  map[string]string // pipeline variables, e.g. forwarded by a trigger job
 	Name       string            // workflow:name

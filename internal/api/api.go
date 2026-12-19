@@ -39,6 +39,7 @@ type Control interface {
 	DeleteRunner(id int64) error
 	RunForm(forge, repo, ref string, tag bool) ([]pipeline.FormVar, error)
 	RunPipeline(forge, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error)
+	Trigger(forge, repo, ref string, tag bool, vars map[string]string, token string) (int64, error)
 	PublicURL() string
 	ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string)
 	// SubscribeTrace returns a channel signaled on new log data for jobID, closed when the job ends.
@@ -62,6 +63,8 @@ func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURL
 	s.userRoutes(g)
 	s.pipelineRoutes(g)
 	s.runRoutes(g)
+	s.triggerRoutes(g.Group("/", admin))
+	rt.POST("/api/v1/trigger/pipeline", s.trigger(a.ReadOnly))
 	s.jobRoutes(g)
 	s.deliveryRoutes(g)
 	s.serverLogRoutes(g)

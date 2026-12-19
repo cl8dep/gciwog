@@ -17,7 +17,7 @@ import (
 var ErrBadRun = errors.New("cannot run the pipeline")
 
 // manual resolves ref of a registered repo into the web pipeline a manual run starts.
-func (s *Server) manual(forgeName, repo, ref string, tag bool) (*pipeline.Pipeline, forge.Forge, error) {
+func (s *Server) manual(forgeName, repo, ref string, tag bool, source string) (*pipeline.Pipeline, forge.Forge, error) {
 	f := s.forges[forgeName]
 	if f == nil {
 		return nil, nil, fmt.Errorf("%w: unknown forge %s", ErrBadRun, forgeName)
@@ -32,12 +32,12 @@ func (s *Server) manual(forgeName, repo, ref string, tag bool) (*pipeline.Pipeli
 		return nil, nil, fmt.Errorf("%w: %s %q: %v", ErrBadRun, repo, ref, err)
 	}
 	ev.Tag = tag
-	return &pipeline.Pipeline{ForgeName: forgeName, Forge: f, Event: ev, Created: time.Now(), Source: "web"}, f, nil
+	return &pipeline.Pipeline{ForgeName: forgeName, Forge: f, Event: ev, Created: time.Now(), Source: source}, f, nil
 }
 
 // RunForm returns the variables the run pipeline form prefills for ref of repo.
 func (s *Server) RunForm(forgeName, repo, ref string, tag bool) ([]pipeline.FormVar, error) {
-	p, f, err := s.manual(forgeName, repo, ref, tag)
+	p, f, err := s.manual(forgeName, repo, ref, tag, "web")
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,21 @@ func (s *Server) RunForm(forgeName, repo, ref string, tag bool) ([]pipeline.Form
 // RunPipeline starts a pipeline for ref of repo with CI_PIPELINE_SOURCE=web. Its variables
 // override the file's and the admin-defined ones.
 func (s *Server) RunPipeline(forgeName, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error) {
-	p, f, err := s.manual(forgeName, repo, ref, tag)
+	return s.run("web", forgeName, repo, ref, tag, vars, author)
+}
+
+// Trigger starts a pipeline like RunPipeline, with CI_PIPELINE_SOURCE=trigger, for a trigger token. Its author is
+// named after the token and has no login, so needs:project from it is denied when sign in is configured.
+func (s *Server) Trigger(forgeName, repo, ref string, tag bool, vars map[string]string, token string) (int64, error) {
+	name := "trigger"
+	if token != "" {
+		name += ": " + token
+	}
+	return s.run("trigger", forgeName, repo, ref, tag, vars, &forge.Author{Name: name})
+}
+
+func (s *Server) run(source, forgeName, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error) {
+	p, f, err := s.manual(forgeName, repo, ref, tag, source)
 	if err != nil {
 		return 0, err
 	}
