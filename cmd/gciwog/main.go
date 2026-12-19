@@ -188,6 +188,9 @@ func main() {
 	case len(cfg.Admins) == 0:
 		slog.Warn("no admins in the settings: nobody can manage runners")
 	}
+	for _, w := range a.AdminWarnings() {
+		slog.Warn(w)
+	}
 	go a.ExpireSessions()
 	opts := coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st}
 	if a.Enabled() {
