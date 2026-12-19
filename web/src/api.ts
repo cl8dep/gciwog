@@ -41,6 +41,10 @@ export interface JUnitSuite {
   duration: number; cases: JUnitCase[]
 }
 
+export interface PerformanceSubject {
+  subject: string; metrics: { name: string; value: number; desc?: string }[]
+}
+
 export interface Delivery {
   id: number;
   received_at: string;

@@ -23,6 +23,8 @@ func For(artifactType string) Parser {
 		return junitParser{}
 	case "terraform":
 		return terraformParser{}
+	case "performance":
+		return performanceParser{}
 	default:
 		return nil
 	}
@@ -176,6 +178,36 @@ func (terraformParser) Parse(r io.Reader) (any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// --- Browser performance ---
+
+type performanceParser struct{}
+
+func (performanceParser) Name() string { return "performance" }
+
+type PerformanceMetric struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+	Desc  string  `json:"desc,omitempty"`
+}
+
+type PerformanceSubject struct {
+	Subject string              `json:"subject"`
+	Metrics []PerformanceMetric `json:"metrics"`
+}
+
+// Parse reads the Sitespeed.io report format GitLab documents: a list of subjects, each with named metrics.
+func (performanceParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var subjects []PerformanceSubject
+	if err := json.NewDecoder(r).Decode(&subjects); err != nil {
+		return nil, err
+	}
+	return subjects, nil
 }
 
 func firstNonEmpty(a, b string) string {

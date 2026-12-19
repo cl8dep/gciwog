@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { HttpError, get, post, type JobDetail, type Trace } from '../api.ts';
+import { HttpError, get, post, type JobDetail, type PerformanceSubject, type Trace } from '../api.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -349,6 +349,7 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 }
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
+const performance = ref<PerformanceSubject[]>([]);
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -573,6 +574,15 @@ const logState = computed(() => {
                   <a :href="`/api/v1/jobs/${j.id}/artifacts/${a.type}`" class="gl-link">{{ a.filename }}</a> <span class="gl-text-subtle">{{ words(a.type) }} report</span>
                 </li>
               </ul>
+            </div>
+            <div v-if="performance.length" class="gl-detail-layout-sidebar-item">
+              <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
+              <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
+                <p class="gl-mb-1 gl-break-all gl-text-subtle">{{ s.subject }}</p>
+                <p v-for="m in s.metrics" :key="m.name" class="gl-mb-0 gl-flex gl-justify-between gl-gap-3" :title="m.desc">
+                  <span>{{ m.name }}</span> <strong>{{ m.value }}</strong>
+                </p>
+              </div>
             </div>
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">
