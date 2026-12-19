@@ -100,11 +100,11 @@ useEvents('job', (data) => {
   if (!p.value || ev.pipeline_id !== p.value.id) return;
   const j = p.value.jobs.find((j) => j.id === ev.id);
   if (j) j.status = ev.status;
+  if (['success', 'failed', 'canceled'].includes(ev.status)) loadReports(p.value.id);
 });
 
-// Fetch junit report once after pipeline loads; silently ignore if none
-watch(() => p.value?.id, async (pid) => {
-  if (!pid || junitReports.value !== null) return;
+// Reports are fetched on load and again whenever a job of the pipeline finishes; missing ones are ignored
+async function loadReports(pid: number) {
   try {
     const data = await get<Record<string, JUnitSuite[]>>(`/pipelines/${pid}/report/junit`);
     junitReports.value = data;
@@ -123,6 +123,7 @@ watch(() => p.value?.id, async (pid) => {
     const data = await get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/container_scanning`);
     const reports = Object.values(data);
     hasVulnReport.value = reports.length > 0;
+    vulnTotals.value = { total: 0, counts: {} };
     for (const r of reports) {
       vulnTotals.value.total += r.total;
       for (const [k, n] of Object.entries(r.counts)) vulnTotals.value.counts[k] = (vulnTotals.value.counts[k] ?? 0) + n;
@@ -134,7 +135,9 @@ watch(() => p.value?.id, async (pid) => {
   } catch {
     // no container scanning report for this pipeline
   }
-});
+}
+
+watch(() => p.value?.id, (pid) => { if (pid) loadReports(pid); });
 
 async function act(path: string) {
   failed.value = '';
