@@ -42,7 +42,8 @@ export interface JUnitSuite {
 }
 
 export interface Vulnerability {
-  severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; description?: string
+  severity: string; name: string; cve?: string; package?: string; version?: string; image?: string; description?: string; solution?: string
+  identifiers?: { type: string; name?: string; value: string; url?: string }[]; links?: { name?: string; url: string }[]
 }
 
 export interface VulnerabilityReport { total: number; counts: Record<string, number>; vulnerabilities: Vulnerability[] }

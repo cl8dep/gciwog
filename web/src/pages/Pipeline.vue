@@ -28,6 +28,8 @@ const terraformReport = ref<Record<string, unknown> | null>(null);
 const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string })[]>([]);
+const selectedVuln = ref<Vulnerability | null>(null);
+const safeUrl = (u?: string) => !!u && /^https?:\/\//i.test(u);
 const hasVulnReport = ref(false);
 
 // Aggregate per-job stats for the Jobs table
@@ -334,7 +336,7 @@ async function act(path: string) {
               <th role="columnheader"><div>Image</div></th>
             </tr></thead>
             <tbody role="rowgroup">
-              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row">
+              <tr v-for="(v, i) in vulnerabilities" :key="i" role="row" class="gl-cursor-pointer hover:gl-bg-subtle" @click="selectedVuln = v">
                 <td role="cell" data-label="Severity"><div class="gl-capitalize">{{ v.severity.toLowerCase() }}</div></td>
                 <td role="cell" data-label="Vulnerability"><div :title="v.description">{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
@@ -431,6 +433,64 @@ async function act(path: string) {
           </table>
           <div class="gl-flex gl-justify-end">
             <button type="button" class="btn gl-button btn-confirm btn-md" @click="selectedCase = null">
+              <span class="gl-button-text">Close</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div v-if="selectedVuln" class="gl-modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:center;justify-content:center" @click.self="selectedVuln = null">
+        <div class="gl-modal gl-card" style="min-width:400px;max-width:720px;width:90%;max-height:90vh;overflow:auto;background:#fff;border-radius:4px;padding:1.5rem">
+          <div class="gl-flex gl-justify-between gl-items-start gl-mb-4">
+            <h3 class="gl-m-0 gl-text-md gl-font-bold gl-break-all">{{ selectedVuln.name }}</h3>
+            <button type="button" class="btn gl-button btn-default btn-sm btn-icon gl-ml-4" @click="selectedVuln = null">
+              <Icon name="close" cls="s16 gl-fill-current gl-button-icon" />
+            </button>
+          </div>
+          <table class="gl-w-full gl-text-sm gl-mb-4" style="border-collapse:collapse">
+            <tr class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold" style="width:140px">Severity</td>
+              <td class="gl-py-2 gl-capitalize">{{ selectedVuln.severity.toLowerCase() }}</td>
+            </tr>
+            <tr v-if="selectedVuln.cve" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">CVE</td>
+              <td class="gl-py-2 gl-font-monospace">{{ selectedVuln.cve }}</td>
+            </tr>
+            <tr v-if="selectedVuln.identifiers?.length" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Identifiers</td>
+              <td class="gl-py-2">
+                <div v-for="(id, i) in selectedVuln.identifiers" :key="i">
+                  <a v-if="safeUrl(id.url)" :href="id.url" target="_blank" rel="noopener noreferrer">{{ id.name || id.value }}</a>
+                  <span v-else>{{ id.name || id.value }}</span>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="selectedVuln.package" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Package</td>
+              <td class="gl-py-2">{{ [selectedVuln.package, selectedVuln.version].filter(Boolean).join(' ') }}</td>
+            </tr>
+            <tr v-if="selectedVuln.image" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Image</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.image }}</td>
+            </tr>
+            <tr v-if="selectedVuln.description" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Description</td>
+              <td class="gl-py-2"><pre class="gl-m-0 gl-text-xs gl-whitespace-pre-wrap" style="font-family:inherit">{{ selectedVuln.description }}</pre></td>
+            </tr>
+            <tr v-if="selectedVuln.solution" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Solution</td>
+              <td class="gl-py-2"><pre class="gl-m-0 gl-text-xs gl-whitespace-pre-wrap" style="font-family:inherit">{{ selectedVuln.solution }}</pre></td>
+            </tr>
+            <tr v-if="selectedVuln.links?.some((l) => safeUrl(l.url))">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Links</td>
+              <td class="gl-py-2">
+                <div v-for="(l, i) in selectedVuln.links.filter((l) => safeUrl(l.url))" :key="i" class="gl-break-all">
+                  <a :href="l.url" target="_blank" rel="noopener noreferrer">{{ l.name || l.url }}</a>
+                </div>
+              </td>
+            </tr>
+          </table>
+          <div class="gl-flex gl-justify-end">
+            <button type="button" class="btn gl-button btn-confirm btn-md" @click="selectedVuln = null">
               <span class="gl-button-text">Close</span>
             </button>
           </div>

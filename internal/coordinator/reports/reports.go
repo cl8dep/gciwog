@@ -194,13 +194,28 @@ const maxVulnerabilities = 500
 var severityOrder = []string{"critical", "high", "medium", "low", "info", "unknown"}
 
 type Vulnerability struct {
-	Severity    string `json:"severity"`
-	Name        string `json:"name"`
-	CVE         string `json:"cve,omitempty"`
-	Package     string `json:"package,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Image       string `json:"image,omitempty"`
-	Description string `json:"description,omitempty"`
+	Severity    string       `json:"severity"`
+	Name        string       `json:"name"`
+	CVE         string       `json:"cve,omitempty"`
+	Package     string       `json:"package,omitempty"`
+	Version     string       `json:"version,omitempty"`
+	Image       string       `json:"image,omitempty"`
+	Description string       `json:"description,omitempty"`
+	Solution    string       `json:"solution,omitempty"`
+	Identifiers []Identifier `json:"identifiers,omitempty"`
+	Links       []Link       `json:"links,omitempty"`
+}
+
+type Identifier struct {
+	Type  string `json:"type"`
+	Name  string `json:"name,omitempty"`
+	Value string `json:"value"`
+	URL   string `json:"url,omitempty"`
+}
+
+type Link struct {
+	Name string `json:"name,omitempty"`
+	URL  string `json:"url"`
 }
 
 func (containerScanningParser) Parse(r io.Reader) (any, error) {
@@ -210,14 +225,13 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 	}
 	var doc struct {
 		Vulnerabilities []struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Severity    string `json:"severity"`
-			Identifiers []struct {
-				Type  string `json:"type"`
-				Value string `json:"value"`
-			} `json:"identifiers"`
-			Location struct {
+			Name        string       `json:"name"`
+			Description string       `json:"description"`
+			Severity    string       `json:"severity"`
+			Solution    string       `json:"solution"`
+			Identifiers []Identifier `json:"identifiers"`
+			Links       []Link       `json:"links"`
+			Location    struct {
 				Image      string `json:"image"`
 				Dependency struct {
 					Package struct {
@@ -234,7 +248,7 @@ func (containerScanningParser) Parse(r io.Reader) (any, error) {
 	out := make([]Vulnerability, 0, len(doc.Vulnerabilities))
 	for _, v := range doc.Vulnerabilities {
 		x := Vulnerability{
-			Severity: v.Severity, Name: v.Name, Description: truncate(v.Description, 500), Image: v.Location.Image,
+			Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image,
 			Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
 		}
 		if x.Name == "" { // name is optional in the schema and trivy omits it

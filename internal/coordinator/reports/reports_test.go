@@ -106,7 +106,8 @@ func TestTerraformParser(t *testing.T) {
 
 func TestContainerScanningParser(t *testing.T) {
 	input := `{"version":"15.0.0","vulnerabilities":[{"name":"openssl: overflow","description":"bad","severity":"High",
-"identifiers":[{"type":"cwe","value":"787"},{"type":"cve","value":"CVE-2024-0001"}],
+"solution":"upgrade","links":[{"name":"adv","url":"https://x.test/a"}],
+"identifiers":[{"type":"cwe","name":"CWE-787","value":"787","url":"https://cwe.test/787"},{"type":"cve","value":"CVE-2024-0001"}],
 "location":{"image":"alpine:3.18","dependency":{"package":{"name":"openssl"},"version":"3.1.0"}}}]}`
 	data, err := For("container_scanning").Parse(strings.NewReader(input))
 	if err != nil {
@@ -117,7 +118,13 @@ func TestContainerScanningParser(t *testing.T) {
 		t.Fatalf("want 1 vulnerability, got %d", len(vs))
 	}
 	v := vs[0].(map[string]any)
-	for k, want := range map[string]string{"severity": "High", "cve": "CVE-2024-0001", "package": "openssl", "version": "3.1.0", "image": "alpine:3.18"} {
+	if ids := v["identifiers"].([]any); len(ids) != 2 || ids[0].(map[string]any)["url"] != "https://cwe.test/787" {
+		t.Errorf("identifiers = %v", ids)
+	}
+	if ls := v["links"].([]any); len(ls) != 1 || ls[0].(map[string]any)["url"] != "https://x.test/a" {
+		t.Errorf("links = %v", ls)
+	}
+	for k, want := range map[string]string{"solution": "upgrade", "description": "bad", "severity": "High", "cve": "CVE-2024-0001", "package": "openssl", "version": "3.1.0", "image": "alpine:3.18"} {
 		if v[k] != want {
 			t.Errorf("%s = %v, want %s", k, v[k], want)
 		}
