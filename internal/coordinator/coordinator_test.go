@@ -1389,3 +1389,75 @@ func TestCorruptedSecretAtJobTime(t *testing.T) {
 		t.Error("an undecryptable secret must not be injected")
 	}
 }
+
+// gciwog runner create and delete write to the store from another process.
+func TestRunnersChangedByAnotherProcess(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ci.db")
+	srv, ts := newServer(t, dbPath, &fakeForge{})
+	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
+		dbPath = dsn
+	}
+	other, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	rn, token, err := other.CreateRunner("cli", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runner{t, ts.URL, token}
+	verify := func() int {
+		return r.do("POST", "/api/v4/runners/verify", "", []byte(`{"token":"`+token+`"}`), nil).StatusCode
+	}
+	if code := verify(); code != http.StatusOK {
+		t.Fatalf("a runner created by another process: %d", code)
+	}
+	// A polling runner's contact reaches the store, which the runners page reads.
+	before, _ := other.RunnerByToken(token)
+	time.Sleep(5 * time.Millisecond)
+	srv.AgeRunnerContacts()
+	verify()
+	if after, _ := other.RunnerByToken(token); !after.Contacted.After(before.Contacted) {
+		t.Errorf("contact not saved: %v, then %v", before.Contacted, after.Contacted)
+	}
+
+	if err := other.DeleteRunner(rn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := verify(); code != http.StatusOK {
+		t.Fatalf("within the cache minute the runner still works: %d", code)
+	}
+	srv.ExpireRunnerCache()
+	if code := verify(); code != http.StatusForbidden {
+		t.Fatalf("a runner deleted by another process after the cache minute: %d", code)
+	}
+}
+
+// gitlab-runner unregister right after an admin deleted the runner, while its token is cached.
+func TestUnregisterDeletedRunner(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ci.db")
+	srv, ts := newServer(t, dbPath, &fakeForge{})
+	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
+		dbPath = dsn
+	}
+	other, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	_, token, err := srv.CreateRunner("gone", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runner{t, ts.URL, token}
+	body := []byte(`{"token":"` + token + `"}`)
+	r.do("POST", "/api/v4/runners/verify", "", body, nil)
+	rs, _ := other.Runners()
+	if err := other.DeleteRunner(rs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := r.do("DELETE", "/api/v4/runners", "", body, nil).StatusCode; code != http.StatusNoContent {
+		t.Errorf("unregister: %d", code)
+	}
+}

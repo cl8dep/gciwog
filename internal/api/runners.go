@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-
-	"gciwog/internal/store"
 )
 
 // runnerRoutes are for admins. Runner tokens give access to jobs and their clone credentials.
@@ -37,12 +35,15 @@ type CreatedRunner struct {
 // @Failure 403 {object} Error "Admins only"
 // @Router  /runners [get]
 func (s *server) listRunners(c *gin.Context) {
+	rs, err := s.ctl.Runners()
+	if err != nil {
+		respond(c, err)
+		return
+	}
 	out := []Runner{}
-	s.ctl.ReadRunners(func(rs []*store.Runner) {
-		for _, r := range rs {
-			out = append(out, toRunner(r))
-		}
-	})
+	for _, r := range rs {
+		out = append(out, toRunner(r))
+	}
 	c.JSON(http.StatusOK, out)
 }
 
