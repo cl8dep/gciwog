@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -27,7 +28,12 @@ func openStore(t *testing.T) *store.Store {
 func TestOpen(t *testing.T) { openStore(t) }
 
 func TestOpenInvalidPath(t *testing.T) {
-	_, err := store.Open("/nonexistent/path/that/cannot/be/created/db", nil)
+	// A directory cannot be created under a regular file, even by root, which CI containers run as.
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.Open(filepath.Join(file, "db"), nil)
 	if err == nil {
 		t.Error("expected error for uncreateable path")
 	}

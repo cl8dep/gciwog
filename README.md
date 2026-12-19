@@ -20,6 +20,12 @@
 </tr>
 </table>
 
+## See it in action
+
+This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://gciwog.araelespinosa.dev)**, next to GitHub Actions. The instance is [read-only](https://github.com/cl8dep/gciwog/wiki/Configuration#read-only-mode): anyone can browse the pipelines, jobs and logs without signing in.
+
+> It runs on a small free-tier test VM with no uptime guarantee. It may be slow, down or reset at any time, and its history is not kept. Do not rely on it for anything but a look.
+
 ## Motivation
 
 GitLab CI is one of the most capable CI systems around: stages and DAGs with `needs`, `rules`, `include` and `extends`, child and multi-project pipelines, parallel matrices, artifacts and caches, all in one readable file, executed by a runner you can put on any machine. But it comes attached to GitLab. To use it, your code has to live on GitLab or be mirrored there.
@@ -55,23 +61,11 @@ A single Go binary that:
 
 - **Keep your pipelines when your code is not on GitLab.** A `.gitlab-ci.yml` written for GitLab runs unchanged, GitLab's bundled CI templates included (SAST, Secret Detection, ...).
 - **Run CI on your own machines.** Jobs run on your `gitlab-runner` instances; nothing leaves your infrastructure except the commit statuses.
-- **One CI language across forges.** The forge is behind an interface; GitHub is first, others can follow.
+- **One CI language across forges.** The same `.gitlab-ci.yml` runs on GitHub, Forgejo, Gitea, Gogs and Bitbucket Cloud, and you can connect several of them to one instance.
 
 ## Features
 
-- **Pipelines:** stages with `.pre` and `.post`, `needs` (DAG), `rules` (`if`, `changes`, `exists`), `only`/`except`, `when` (`manual`, `on_failure`, `always`, `never`), `allow_failure` with exit codes, `parallel` and `parallel:matrix`, `retry`, `timeout`, `interruptible`, `workflow` (`rules`, `name`, `auto_cancel`).
-- **Composition:** `include` (`local`, `template`, `remote`, `project`), GitLab's CI templates bundled, `extends`, `!reference`, YAML anchors, `default`, `inherit`, `spec:inputs`.
-- **Downstream pipelines:** child pipelines (`trigger:include`, also from artifacts) and multi-project pipelines, with `strategy: depend`.
-- **Artifacts and caches:** artifacts passed between jobs and downloadable from the UI, reports, `cache` with `key:files`.
-- **Tags and releases:** tag pipelines with `CI_COMMIT_TAG`, and `release` publishes a GitHub Release.
-- **Pull requests:** merge request pipelines with GitLab's `CI_MERGE_REQUEST_*` variables and `CI_OPEN_MERGE_REQUESTS`, so the usual `workflow:rules` work.
-- **Cloud credentials without stored keys:** `id_tokens` gives jobs OIDC tokens signed by gciwog, for workload identity federation on AWS, GCP, Azure or Vault.
-- **Control:** play manual jobs, retry jobs, cancel jobs or pipelines, and auto-cancel of redundant pipelines.
-- **Access:** sign in with the forge; people see the pipelines of the repositories they can read and act on those they can write to.
-- **Runners:** any number of `gitlab-runner` instances, each with its own token and tags, managed from the UI.
-- **Statuses:** a commit status per job on GitHub, linking to the job in the UI.
-
-The [wiki](https://github.com/cl8dep/gciwog/wiki) has the full list of supported syntax and the [known limitations](https://github.com/cl8dep/gciwog/wiki/Known-limitations).
+Pipelines, composition, downstream pipelines, artifacts and caches, releases, pull requests, cloud credentials with `id_tokens` and runners are covered in the [wiki](https://github.com/cl8dep/gciwog/wiki), with the full list of supported syntax in [Known limitations](https://github.com/cl8dep/gciwog/wiki/Known-limitations).
 
 ## Install
 
