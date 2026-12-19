@@ -177,6 +177,13 @@ func TestReport(t *testing.T) {
 	if err != nil || len(reports) != 1 {
 		t.Errorf("PipelineReports: %v %v", reports, err)
 	}
+	j.Retried = true
+	if err := s.UpdateJob(j); err != nil {
+		t.Fatal(err)
+	}
+	if reports, _ := s.PipelineReports(1, "junit"); len(reports) != 0 {
+		t.Errorf("a retried attempt's report must not count: %v", reports)
+	}
 }
 
 func TestSession(t *testing.T) {
