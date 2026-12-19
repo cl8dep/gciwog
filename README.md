@@ -30,7 +30,7 @@ This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://
 
 GitLab CI is one of the most capable CI systems around: stages and DAGs with `needs`, `rules`, `include` and `extends`, child and multi-project pipelines, parallel matrices, artifacts and caches, all in one readable file, executed by a runner you can put on any machine. But it comes attached to GitLab. To use it, your code has to live on GitLab or be mirrored there.
 
-gciwog keeps the part of GitLab you wanted, the CI, and drops the rest. Your `.gitlab-ci.yml` stays as it is, your runners stay `gitlab-runner`, and your code stays where it is — on GitHub, Forgejo, Gogs, or Bitbucket Cloud.
+gciwog keeps the part of GitLab you wanted, the CI, and drops the rest. Your `.gitlab-ci.yml` stays as it is, your runners stay `gitlab-runner`, and your code stays where it is — on GitHub, Forgejo, Gitea, Gogs, or Bitbucket Cloud.
 
 See [Why gciwog exists](https://github.com/cl8dep/gciwog/wiki/Why-gciwog) in the wiki for the full story.
 
@@ -42,7 +42,7 @@ A single Go binary that:
 - reads `.gitlab-ci.yml` from the repository and composes it the way GitLab does, with includes, templates, `extends`, `!reference`, `rules` and `spec:inputs`;
 - hands the jobs to `gitlab-runner` through the same job API GitLab uses, so any executor works (Docker, shell, Kubernetes, ...);
 - reports a commit status per job to the forge, so results show on commits and pull requests;
-- serves a web UI with pipelines, the pipeline graph, jobs, steps, logs, artifacts, and test, security, coverage and Terraform reports, with GitLab's own look;
+- serves a web UI with pipelines, the pipeline graph, jobs, steps, logs, artifacts, and test, security, license, coverage and Terraform reports, with GitLab's own look;
 - keeps everything in SQLite or PostgreSQL.
 
 ## Forge support
