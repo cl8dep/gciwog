@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ansi, parseSteps } from './log.ts';
+import { ansi, base64Bytes, parseSteps } from './log.ts';
 
 test('ansi', () => {
   assert.deepEqual(ansi('plain <b>'), [{ text: 'plain <b>', cls: '' }]);
@@ -30,4 +30,16 @@ test('parseSteps', () => {
   assert.equal(steps[2].name, 'step_script');
   assert.equal(steps[2].end, 0);
   assert.deepEqual(steps[2].lines[0], { n: 3, time: '17:16:01', text: 'hello' });
+});
+
+test('base64Bytes', () => {
+  const text = '╭ Warning ─╮ ✔';
+  const b64 = Buffer.from(text).toString('base64');
+  assert.equal(new TextDecoder().decode(base64Bytes(b64)), text);
+  // A character split between two chunks comes out whole with a streaming decoder.
+  const bytes = Buffer.from(text);
+  const dec = new TextDecoder();
+  const a = dec.decode(base64Bytes(bytes.subarray(0, 1).toString('base64')), { stream: true });
+  const b = dec.decode(base64Bytes(bytes.subarray(1).toString('base64')), { stream: true });
+  assert.equal(a + b, text);
 });
