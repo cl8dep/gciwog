@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { HttpError, get, post, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
+import { HttpError, get, post, type Job, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
+import { confirmPlay } from '../confirm.ts';
 import Markdown from '../components/Markdown.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
@@ -225,6 +226,10 @@ async function loadReports(pid: number) {
 }
 
 watch(() => p.value?.id, (pid) => { if (pid) loadReports(pid); });
+
+async function play(j: Job) {
+  if (await confirmPlay(j)) act(`/jobs/${j.id}/play`);
+}
 
 async function act(path: string) {
   failed.value = '';
@@ -575,7 +580,7 @@ async function act(path: string) {
                             </RouterLink>
                             <span v-if="j.status === 'scheduled' && j.run_at" class="gl-mr-2 gl-text-sm gl-text-subtle gl-whitespace-nowrap">{{ startsIn(j.run_at) }}</span>
                             <div v-if="p.can_write && (j.status === 'manual' || j.status === 'scheduled')" class="gl-mr-2 gl-flex gl-items-center">
-                              <button type="button" title="Run" :aria-label="`Run ${j.name}`" class="btn gl-button btn-default btn-sm btn-icon !gl-rounded-full" @click="act(`/jobs/${j.id}/play`)">
+                              <button type="button" title="Run" :aria-label="`Run ${j.name}`" class="btn gl-button btn-default btn-sm btn-icon !gl-rounded-full" @click="play(j)">
                                 <Icon name="play" cls="s16 gl-fill-current gl-button-icon" />
                               </button>
                             </div>

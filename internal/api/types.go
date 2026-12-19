@@ -74,21 +74,22 @@ type Artifact struct {
 }
 
 type Job struct {
-	ID            int64        `json:"id"`
-	Name          string       `json:"name"`
-	Stage         string       `json:"stage"`
-	Status        string       `json:"status"` // As GitLab shows it: an allowed failure is a warning
-	When          string       `json:"when"`
-	AllowFailure  bool         `json:"allow_failure"`
-	Image         string       `json:"image,omitempty"`
-	Started       *time.Time   `json:"started,omitempty"`
-	Finished      *time.Time   `json:"finished,omitempty"`
-	RunAt         *time.Time   `json:"run_at,omitempty"` // when a scheduled job starts
-	Duration      float64      `json:"duration"`
-	FailureReason string       `json:"failure_reason,omitempty"`
-	Retried       bool         `json:"retried,omitempty"`
-	Downstream    *PipelineRef `json:"downstream,omitempty"`
-	PipelineID    int64        `json:"pipeline_id"`
+	ID                 int64        `json:"id"`
+	Name               string       `json:"name"`
+	Stage              string       `json:"stage"`
+	Status             string       `json:"status"` // As GitLab shows it: an allowed failure is a warning
+	When               string       `json:"when"`
+	AllowFailure       bool         `json:"allow_failure"`
+	ManualConfirmation string       `json:"manual_confirmation,omitempty"` // asked in the UI before playing the job
+	Image              string       `json:"image,omitempty"`
+	Started            *time.Time   `json:"started,omitempty"`
+	Finished           *time.Time   `json:"finished,omitempty"`
+	RunAt              *time.Time   `json:"run_at,omitempty"` // when a scheduled job starts
+	Duration           float64      `json:"duration"`
+	FailureReason      string       `json:"failure_reason,omitempty"`
+	Retried            bool         `json:"retried,omitempty"`
+	Downstream         *PipelineRef `json:"downstream,omitempty"`
+	PipelineID         int64        `json:"pipeline_id"`
 }
 
 // JobListItem is a job in a list, with what it needs of its pipeline.
@@ -212,7 +213,7 @@ func (s *server) toPipeline(p *pipeline.Pipeline) Pipeline {
 
 func toJob(j *pipeline.Job, down map[int64]*pipeline.Pipeline) Job {
 	out := Job{
-		ID: j.ID, Name: j.Name, Stage: j.Stage, Status: jobStatus(j), When: j.When, AllowFailure: j.AllowFailure,
+		ID: j.ID, Name: j.Name, Stage: j.Stage, Status: jobStatus(j), When: j.When, AllowFailure: j.AllowFailure, ManualConfirmation: j.Spec.ManualConfirmation,
 		Image: j.Image, Started: timePtr(j.Started), Finished: timePtr(j.Finished), RunAt: timePtr(j.RunAt), Duration: took(j.Started, j.Finished),
 		FailureReason: j.FailureReason, Retried: j.Retried, PipelineID: j.Pipeline.ID,
 	}

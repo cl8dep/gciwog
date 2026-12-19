@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { live, remaining } from './format.ts';
+import { clip, live, remaining } from './format.ts';
 import { now } from './now.ts';
 
 test('live', () => {
@@ -16,4 +16,10 @@ test('remaining', () => {
   assert.equal(remaining(3600), '1 hour');
   assert.equal(remaining(0.4), '1 second');
   assert.equal(remaining(-5), '0 seconds');
+});
+
+test('clip', () => {
+  assert.equal(clip('short'), 'short');
+  assert.equal(clip('a'.repeat(500)), 'a'.repeat(500));
+  assert.equal(clip('a'.repeat(501)), `${'a'.repeat(500)}…`);
 });

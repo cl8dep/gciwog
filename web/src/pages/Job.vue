@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { HttpError, get, post, type JobDetail, type PerformanceSubject, type Trace } from '../api.ts';
+import { confirmPlay } from '../confirm.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -222,6 +223,10 @@ watch(() => j.value?.status, (status) => {
 
 run();
 
+async function play() {
+  if (j.value && (await confirmPlay(j.value))) act('play');
+}
+
 async function act(action: string) {
   failed.value = '';
   try {
@@ -430,7 +435,7 @@ const logState = computed(() => {
           <section v-if="j.status === 'manual'" class="gl-flex gl-flex-col gl-items-center gl-text-center gl-py-8">
             <h2 class="gl-heading-2 gl-mb-0">This job requires manual intervention to start</h2>
             <p class="gl-mt-4 gl-mb-0 gl-text-subtle">{{ j.allow_failure ? 'This job is optional: the pipeline passes without it.' : 'The jobs after it wait until it runs.' }}</p>
-            <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="act('play')"><span class="gl-button-text">Run job</span></button>
+            <button v-if="j.can_write" type="button" class="btn gl-button btn-confirm btn-md gl-mt-5" @click="play"><span class="gl-button-text">Run job</span></button>
           </section>
           <section v-if="j.status === 'scheduled' && j.run_at" class="gl-flex gl-flex-col gl-items-center gl-text-center gl-py-8">
             <h2 class="gl-heading-2 gl-mb-0">This is a scheduled job to run in {{ startsIn(j.run_at) }}</h2>

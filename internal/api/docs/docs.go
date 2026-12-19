@@ -987,6 +987,10 @@ const docTemplate = `{
                 "image": {
                     "type": "string"
                 },
+                "manual_confirmation": {
+                    "description": "Asked in the UI before playing the job",
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -1064,6 +1068,10 @@ const docTemplate = `{
                 "log_expired": {
                     "type": "boolean"
                 },
+                "manual_confirmation": {
+                    "description": "Asked in the UI before playing the job",
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -1140,6 +1148,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "image": {
+                    "type": "string"
+                },
+                "manual_confirmation": {
+                    "description": "Asked in the UI before playing the job",
                     "type": "string"
                 },
                 "name": {
