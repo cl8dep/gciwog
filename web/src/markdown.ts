@@ -7,7 +7,9 @@ export type Block =
   | { t: 'ul' | 'ol'; items: Inline[][] };
 
 const safe = (u: string) => /^https?:\/\//i.test(u);
-const token = /`([^`]+)`|\*\*(.+?)\*\*|\*([^*\s][^*]*?)\*|\[([^\]]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>)\]]+)/g;
+// Link targets may hold one level of balanced parentheses; italics need non-word boundaries so "*.c and *.h" stays text.
+const token = /`([^`]+)`|\*\*(.+?)\*\*|(?<![\w*])\*([^*\s](?:[^*]*?[^*\s])?)\*(?![\w*])|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s<>]+)/g;
+const trailing = /[.,;:!?]+$/;
 
 // Output is a plain tree, never HTML: the text comes from untrusted scanner output.
 export function inline(s: string): Inline[] {
@@ -19,7 +21,13 @@ export function inline(s: string): Inline[] {
     else if (m[2] !== undefined) out.push({ t: 'b', v: m[2] });
     else if (m[3] !== undefined) out.push({ t: 'i', v: m[3] });
     else if (m[4] !== undefined) out.push(safe(m[5]) ? { t: 'a', v: m[4], href: m[5] } : { t: 'text', v: m[4] });
-    else out.push({ t: 'a', v: m[6], href: m[6] });
+    else {
+      let url = m[6].replace(trailing, '');
+      // an unbalanced closing paren belongs to the surrounding text
+      while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1).replace(trailing, '');
+      out.push({ t: 'a', v: url, href: url });
+      m[0] = url;
+    }
     last = m.index + m[0].length;
   }
   if (last < s.length) out.push({ t: 'text', v: s.slice(last) });

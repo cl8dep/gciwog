@@ -19,3 +19,22 @@ test('keeps html and unsafe links inert', () => {
   assert.equal(c[0].v, '<script>alert(1)</script> ');
   assert.equal(c[1].v, 'x');
 });
+
+test('italics need word boundaries', () => {
+  const [p] = markdown('files like *.c and *.h but *this* is italic');
+  const c = (p as { c: { t: string; v: string }[] }).c;
+  assert.deepEqual(c.map((i) => i.t), ['text', 'i', 'text']);
+  assert.equal(c[1].v, 'this');
+});
+
+test('bare urls drop trailing punctuation and unbalanced parens', () => {
+  const urls = (s: string) => (markdown(s)[0] as { c: { t: string; v: string }[] }).c.filter((i) => i.t === 'a').map((i) => i.v);
+  assert.deepEqual(urls('see https://a.test/x.'), ['https://a.test/x']);
+  assert.deepEqual(urls('(see https://a.test/x), then'), ['https://a.test/x']);
+  assert.deepEqual(urls('https://a.test/Foo_(bar)!'), ['https://a.test/Foo_(bar)']);
+});
+
+test('link targets may contain balanced parentheses', () => {
+  const [p] = markdown('[w](https://a.test/Foo_(bar))');
+  assert.deepEqual((p as { c: unknown[] }).c, [{ t: 'a', v: 'w', href: 'https://a.test/Foo_(bar)' }]);
+});
