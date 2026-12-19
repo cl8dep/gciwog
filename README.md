@@ -22,7 +22,7 @@
 
 ## See it in action
 
-This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://gciwog.araelespinosa.dev)**, and it is the only CI the repository has. The instance is [read-only](https://github.com/cl8dep/gciwog/wiki/Configuration#read-only-mode): anyone can browse the pipelines, jobs and logs without signing in.
+This repository's own CI runs on gciwog at **[gciwog.araelespinosa.dev](https://gciwog.araelespinosa.dev)**, and it is the only CI for pull requests and main (releases are built by a tag-triggered GitHub workflow). The instance is [read-only](https://github.com/cl8dep/gciwog/wiki/Configuration#read-only-mode): anyone can browse the pipelines, jobs and logs without signing in.
 
 > It runs on a small free-tier test VM with no uptime guarantee. It may be slow, down or reset at any time, and its history is not kept. Do not rely on it for anything but a look.
 
@@ -42,7 +42,7 @@ A single Go binary that:
 - reads `.gitlab-ci.yml` from the repository and composes it the way GitLab does, with includes, templates, `extends`, `!reference`, `rules` and `spec:inputs`;
 - hands the jobs to `gitlab-runner` through the same job API GitLab uses, so any executor works (Docker, shell, Kubernetes, ...);
 - reports a commit status per job to the forge, so results show on commits and pull requests;
-- serves a web UI with pipelines, the pipeline graph, jobs, steps, logs and artifacts, with GitLab's own look;
+- serves a web UI with pipelines, the pipeline graph, jobs, steps, logs, artifacts, and test, security, coverage and Terraform reports, with GitLab's own look;
 - keeps everything in SQLite or PostgreSQL.
 
 ## Forge support
@@ -59,7 +59,7 @@ A single Go binary that:
 
 ## What it solves
 
-- **Keep your pipelines when your code is not on GitLab.** A `.gitlab-ci.yml` written for GitLab runs unchanged, GitLab's bundled CI templates included (SAST, Secret Detection, ...).
+- **Keep your pipelines when your code is not on GitLab.** A `.gitlab-ci.yml` written for GitLab runs unchanged, GitLab's bundled CI templates are included (SAST, Secret Detection, ...); see the wiki's Feature support page for which reports gciwog renders.
 - **Run CI on your own machines.** Jobs run on your `gitlab-runner` instances; nothing leaves your infrastructure except the commit statuses.
 - **One CI language across forges.** The same `.gitlab-ci.yml` runs on GitHub, Forgejo, Gitea, Gogs and Bitbucket Cloud, and you can connect several of them to one instance.
 
