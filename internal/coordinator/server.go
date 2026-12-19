@@ -642,7 +642,8 @@ func (s *Server) CreateRunner(name string, tags []string, runUntagged bool) (sto
 
 // DeleteRunner removes a runner; it gets 403 on its next request. Jobs it is running keep their job tokens.
 func (s *Server) DeleteRunner(id int64) error {
-	if err := s.store.DeleteRunner(id); err != nil {
+	// Already gone, e.g. deleted from the command line while its token was still cached.
+	if err := s.store.DeleteRunner(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
 	s.runnersMu.Lock()

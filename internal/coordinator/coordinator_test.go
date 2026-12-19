@@ -1433,3 +1433,31 @@ func TestRunnersChangedByAnotherProcess(t *testing.T) {
 		t.Fatalf("a runner deleted by another process after the cache minute: %d", code)
 	}
 }
+
+// gitlab-runner unregister right after an admin deleted the runner, while its token is cached.
+func TestUnregisterDeletedRunner(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ci.db")
+	srv, ts := newServer(t, dbPath, &fakeForge{})
+	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
+		dbPath = dsn
+	}
+	other, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	_, token, err := srv.CreateRunner("gone", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runner{t, ts.URL, token}
+	body := []byte(`{"token":"` + token + `"}`)
+	r.do("POST", "/api/v4/runners/verify", "", body, nil)
+	rs, _ := other.Runners()
+	if err := other.DeleteRunner(rs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := r.do("DELETE", "/api/v4/runners", "", body, nil).StatusCode; code != http.StatusNoContent {
+		t.Errorf("unregister: %d", code)
+	}
+}
