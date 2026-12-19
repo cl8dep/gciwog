@@ -10,7 +10,8 @@ import Icon from '../components/Icon.vue';
 import Pager from '../components/Pager.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
-import { ago, hms, label, stamp } from '../format.ts';
+import { active, ago, hms, label, stamp } from '../format.ts';
+import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
 import { useEvents } from '../useEvents.ts';
 
@@ -20,6 +21,7 @@ const pipelines = ref<Pipeline[]>([]);
 const total = ref(0);
 const error = ref<HttpError | null>(null);
 const loaded = ref(false);
+useTicker(() => pipelines.value.some((p) => active(p.status)));
 
 async function load() {
   try {

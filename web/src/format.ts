@@ -1,3 +1,5 @@
+import { now } from './now.ts';
+
 const plural = (n: number, unit: string) => (n === 1 ? `1 ${unit}` : `${n} ${unit}s`);
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -12,8 +14,14 @@ export function human(sec: number): string {
 }
 
 export function ago(iso: string): string {
+  void now.value; // makes templates re-render on each tick
   const sec = (Date.now() - Date.parse(iso)) / 1000;
   return sec < 5 ? 'just now' : `${human(sec)} ago`;
+}
+
+// live is the duration a running job or pipeline has reached since it was loaded; a finished one keeps its own.
+export function live(duration: number, loadedAt: number, running: boolean): number {
+  return running ? duration + Math.max(0, now.value - loadedAt) / 1000 : duration;
 }
 
 export const fromNow = (iso: string) => human(Math.max(0, (Date.parse(iso) - Date.now()) / 1000));
