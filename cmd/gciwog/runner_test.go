@@ -1,0 +1,52 @@
+package main
+
+import (
+	"bytes"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"gciwog/internal/store"
+)
+
+func TestRunnerCmd(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	run := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		err := runnerCmd(st, "https://ci.example.com", args, &out)
+		return out.String(), err
+	}
+
+	for _, args := range [][]string{{}, {"create"}, {"create", "--name", "x"}, {"delete"}, {"delete", "nope"}, {"delete", "99"}, {"rename"}} {
+		if _, err := run(args...); err == nil {
+			t.Errorf("runner %v: want an error", args)
+		}
+	}
+
+	out, err := run("create", "--name", "build-1", "--tags", "docker, linux,docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`gitlab-runner register --non-interactive --url https://ci.example.com --token (glrt-\w+) .* --name build-1\n`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no register command in:\n%s", out)
+	}
+	if r, err := st.RunnerByToken(m[1]); err != nil || r == nil || strings.Join(r.Tags, ",") != "docker,linux" || r.RunUntagged {
+		t.Fatalf("the printed token must authenticate the runner with its tags: %+v %v", r, err)
+	}
+
+	if out, _ := run("list"); !strings.Contains(out, "build-1") || !strings.Contains(out, "docker,linux") || !strings.Contains(out, "never") {
+		t.Errorf("list:\n%s", out)
+	}
+	if _, err := run("delete", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.RunnerByToken(m[1]); r != nil {
+		t.Error("the deleted runner's token still authenticates")
+	}
+}

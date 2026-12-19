@@ -67,6 +67,18 @@ func main() {
 		publicURL = "http://localhost" + *addr
 	}
 
+	if flag.Arg(0) == "runner" {
+		st, err := store.Open(cfg.Database, nil) // runners need no secret_key
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer st.Close()
+		if err := runnerCmd(st, publicURL, flag.Args()[1:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
 	forges := map[string]forge.Forge{}
 	forgeURLs := map[string]string{}
 	logins := map[string]forge.Login{}
