@@ -226,6 +226,9 @@ func newServer(t *testing.T, dbPath string, f *fakeForge) (*coordinator.Server, 
 	return newServerWithLogin(t, dbPath, f, nil, nil)
 }
 
+// wrapCanRead lets a test watch or replace the sign-in lookup of the next server.
+var wrapCanRead func(func(string, string, string) bool) func(string, string, string) bool
+
 // newServerWithLogin is newServer with people signing in through login; nil means local mode.
 func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.Login, admins []string) (*coordinator.Server, *httptest.Server) { //nolint:unparam
 	t.Helper()
@@ -239,12 +242,15 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	}
 	var logins map[string]forge.Login
 	if login != nil {
-		logins = map[string]forge.Login{"test": login}
+		logins = map[string]forge.Login{"fake": login}
 	}
 	a := auth.New(logins, st, admins, "http://ci")
 	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifacts, Forges: map[string]forge.Forge{"fake": f}, Store: st}
 	if a.Enabled() {
 		opts.CanRead = a.CanRead
+		if wrapCanRead != nil {
+			opts.CanRead = wrapCanRead(a.CanRead)
+		}
 	}
 	srv, err := coordinator.New(opts)
 	if err != nil {
@@ -738,7 +744,7 @@ func signIn(t *testing.T, base, code string) *http.Client {
 	if resp, _ := send(t, c, "GET", base+"/api/v1/pipelines/1"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("not signed in: %d", resp.StatusCode)
 	}
-	resp, _ := send(t, c, "GET", base+"/auth/start?provider=test&next=/pipelines/1")
+	resp, _ := send(t, c, "GET", base+"/auth/start?provider=fake&next=/pipelines/1")
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if to.Host != "forge.example" || to.Query().Get("redirect") != "http://ci/auth/callback" {
 		t.Fatalf("start: %s", to)
@@ -780,7 +786,7 @@ func TestSignInAndRepositoryAccess(t *testing.T) {
 
 	// An account with no repository where the App is installed gets no session at all.
 	zoe := browser(t)
-	resp, _ := send(t, zoe, "GET", ts.URL+"/auth/start?provider=test")
+	resp, _ := send(t, zoe, "GET", ts.URL+"/auth/start?provider=fake")
 	to, _ := url.Parse(resp.Header.Get("Location"))
 	if resp, body := send(t, zoe, "GET", ts.URL+"/auth/callback?code=zoe&state="+to.Query().Get("state")); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "no access") {
 		t.Fatalf("zoe signs in: %d %s", resp.StatusCode, body)

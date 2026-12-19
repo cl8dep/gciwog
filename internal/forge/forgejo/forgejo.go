@@ -117,7 +117,7 @@ func (u gjUser) author() *forge.Author {
 	if u.Login == "" {
 		return nil
 	}
-	return &forge.Author{ID: fmt.Sprintf("%d", u.ID), Name: u.Login, Avatar: u.AvatarURL}
+	return &forge.Author{ID: fmt.Sprintf("%d", u.ID), Login: u.Login, Name: u.Login, Avatar: u.AvatarURL}
 }
 
 func (f *Forge) ParseWebhook(r *http.Request) (*forge.Event, error) {

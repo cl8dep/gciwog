@@ -14,6 +14,7 @@ import (
 // Session is a signed-in person. ID is the sha256 of the cookie, which is never stored.
 type Session struct {
 	ID          string
+	Forge       string // the sign-in provider the person came through
 	Login, Name string
 	Repos       map[string]forge.Access
 	Expires     time.Time
@@ -26,7 +27,7 @@ type Sessions interface {
 	Session(id string) (*Session, error)
 	DeleteSession(id string) error
 	// LoginSessions returns the sessions of login that did not expire.
-	LoginSessions(login string, now time.Time) ([]Session, error)
+	LoginSessions(forge, login string, now time.Time) ([]Session, error)
 	DeleteExpiredSessions(now time.Time) error
 }
 

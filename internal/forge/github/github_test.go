@@ -49,7 +49,7 @@ func TestParseWebhook(t *testing.T) {
 
 	ev, err := app.ParseWebhook(signed(push, "push"))
 	if err != nil || ev == nil || !reflect.DeepEqual(*ev, forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc", Scope: "7", DefaultBranch: "main", Before: "old", Title: "Fix it", CommitAuthor: "Ana", CommitURL: "https://github.com/acme/app/commit/abc",
-		Author: &forge.Author{ID: "42", Name: "ana", Avatar: "https://avatars.example/ana"}}) {
+		Author: &forge.Author{ID: "42", Login: "ana", Name: "ana", Avatar: "https://avatars.example/ana"}}) {
 		t.Fatalf("push: %+v %v", ev, err)
 	}
 

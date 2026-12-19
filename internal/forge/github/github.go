@@ -383,7 +383,7 @@ func (u user) author() *forge.Author {
 	if u.Login == "" {
 		return nil
 	}
-	return &forge.Author{ID: strconv.FormatInt(u.ID, 10), Name: u.Login, Avatar: u.AvatarURL}
+	return &forge.Author{ID: strconv.FormatInt(u.ID, 10), Login: u.Login, Name: u.Login, Avatar: u.AvatarURL}
 }
 
 func (g *App) commit(ev forge.Event, ref string) (commitInfo, error) {

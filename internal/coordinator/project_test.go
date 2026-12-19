@@ -4,12 +4,14 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
+	"gciwog/internal/store"
 )
 
 const otherCI = `
@@ -153,18 +155,22 @@ func TestNeedsProjectPermission(t *testing.T) {
 	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, login, []string{"root"})
 	signIn(t, ts.URL, "ana")
 	signIn(t, ts.URL, "zoe")
+	signIn(t, ts.URL, "root")
 	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
-	p.push("acme/other", "main", &forge.Author{Name: "zoe"})
+	p.push("acme/other", "main", &forge.Author{Login: "zoe"})
 	p.run("success", "success")
 
 	for _, c := range []struct {
 		who     *forge.Author
 		allowed bool
 	}{
-		{&forge.Author{Name: "ana"}, true},
-		{&forge.Author{Name: "root"}, true}, // admin who never signed in
-		{&forge.Author{Name: "zoe"}, false}, // cannot read acme/other
-		{&forge.Author{Name: "ghost"}, false},
+		{&forge.Author{Login: "ana", Name: "Ana"}, true},
+		{&forge.Author{Login: "root", Name: "Root"}, true},    // an admin who signed in
+		{&forge.Author{Login: "zoe", Name: "Zoe"}, false},     // cannot read acme/other
+		{&forge.Author{Login: "ghost", Name: "Ghost"}, false}, // never signed in
+		{&forge.Author{Name: "ana"}, false},                   // a display name is not a login
+		{&forge.Author{Name: "root"}, false},
+		{&forge.Author{Login: "mallory", Name: "root"}, false}, // a display name that looks like an admin
 		{nil, false},
 	} {
 		p.push("acme/app", "main", c.who)
@@ -179,6 +185,67 @@ func TestNeedsProjectPermission(t *testing.T) {
 			p.r.finish(j, "success")
 		}
 	}
+}
+
+// What a job may download is decided when it starts: its sign-in session ending later changes nothing.
+func TestNeedsProjectDownloadDoesNotAskTheSession(t *testing.T) {
+	var allow atomic.Bool
+	allow.Store(true)
+	var calls atomic.Int32
+	wrapCanRead = func(func(string, string, string) bool) func(string, string, string) bool {
+		return func(string, string, string) bool { calls.Add(1); return allow.Load() }
+	}
+	t.Cleanup(func() { wrapCanRead = nil })
+	login := fakeLogin{"ana": {Login: "ana", Repos: map[string]forge.Access{"acme/app": forge.Read}}}
+	f := &fakeForge{config: consumerCI, files: map[string]string{"acme/other:.gitlab-ci.yml": otherCI}}
+	srv, ts := newServerWithLogin(t, filepath.Join(t.TempDir(), "ci.db"), f, login, nil)
+	p := &proj{t: t, srv: srv, f: f, r: runner{t, ts.URL, newRunner(t, srv, nil, true)}}
+	p.push("acme/other", "main", nil)
+	p.run("success", "success")
+	p.push("acme/app", "main", &forge.Author{Login: "ana"})
+	use := p.r.take()
+	if use == nil || len(use.Dependencies) != 1 {
+		t.Fatalf("job: %+v", use)
+	}
+	allow.Store(false)
+	before := calls.Load()
+	d := use.Dependencies[0]
+	if resp := p.r.do("GET", "/api/v4/jobs/"+itoa(d.ID)+"/artifacts", d.Token, nil, nil); resp.StatusCode != http.StatusOK || calls.Load() != before {
+		t.Fatalf("download: %d, session asked %d times", resp.StatusCode, calls.Load()-before)
+	}
+}
+
+func TestNeedsProjectTagWithTheBranchName(t *testing.T) {
+	p := newProj(t, consumerCI)
+	p.f.mu.Lock()
+	p.f.event = &forge.Event{Repo: "ACME/Other", Ref: "main", Tag: true, Sha: "abc123"}
+	p.f.files["ACME/Other:.gitlab-ci.yml"] = otherCI
+	p.f.mu.Unlock()
+	p.r.do("POST", "/hooks/fake", "", nil, nil)
+	p.n++
+	waitReady(t, p.srv, p.n)
+	p.run("success", "success")
+	p.push("acme/app", "main", nil)
+	if j := p.r.take(); j != nil || !strings.Contains(p.lastTrace("use"), "no successful run") {
+		t.Fatalf("a tag matched: %+v", j)
+	}
+}
+
+func TestNeedsProjectUnapprovedFork(t *testing.T) {
+	f := &fakeForge{config: "use: {script: [x], rules: [{when: always}], needs: [{project: acme/app, job: build, ref: main, artifacts: true}]}\n", event: forkEvent()}
+	srv, ts, st, _ := newKeyedServer(t, f)
+	st.SetForkPolicy("fake", "acme", "", store.ForkAlways)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	if j := r.take(); j != nil {
+		t.Fatalf("started: %+v", j)
+	}
+	srv.Read(func(ps []*pipeline.Pipeline, _ map[int64]*pipeline.Job) {
+		if tr := string(ps[0].Job("use").Trace); !strings.Contains(tr, "nobody approved") {
+			t.Errorf("trace %q", tr)
+		}
+	})
 }
 
 func TestNeedsProjectParse(t *testing.T) {

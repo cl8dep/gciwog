@@ -169,8 +169,7 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 		image = map[string]any{"name": j.Image} // saved before Spec existed
 	}
 	deps := []map[string]any{}
-	cross, _ := s.crossDeps(j) // the request handler checked it
-	for _, d := range append(dependencies(j), cross...) {
+	for _, d := range append(dependencies(j), j.Fetch...) { // Fetch was set when the job started
 		if a := d.Archive(); a != nil {
 			// The runner downloads with this token; it is the current job's, as in GitLab.
 			deps = append(deps, map[string]any{"id": d.ID, "name": d.Name, "token": j.Token,
@@ -394,8 +393,10 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 				return
 			}
 		}
+		denied := s.projectAccess(j)
 		s.mu.Lock()
-		_, err := s.crossDeps(j)
+		fetch, err := s.crossDeps(j, denied)
+		j.Fetch = fetch
 		reason := "missing_dependency_failure"
 		var body map[string]any
 		var tokens []map[string]any

@@ -36,7 +36,7 @@ type Options struct {
 	Forges       map[string]forge.Forge // name used in /hooks/{name} -> implementation
 	Store        *store.Store
 	// CanRead tells whether a signed-in person can read a repository, for needs:project. Nil when nobody signs in.
-	CanRead func(login, repo string) bool
+	CanRead func(forge, login, repo string) bool
 }
 
 type Server struct {
@@ -45,7 +45,7 @@ type Server struct {
 	kid          string
 	artifactsDir string
 	forges       map[string]forge.Forge
-	canRead      func(login, repo string) bool
+	canRead      func(forge, login, repo string) bool
 	store        *store.Store
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;

@@ -57,6 +57,7 @@ type Job struct {
 	Needs        []Need // nil: waits for every earlier stage; empty: starts at once
 	Spec         Spec
 	Artifacts    []Artifact // what the runner uploaded
+	Fetch        []*Job     // jobs of other pipelines it was cleared to download from when it started; not persisted
 }
 
 // Warning is a failure that was allowed: GitLab shows it as a warning and the pipeline passes.

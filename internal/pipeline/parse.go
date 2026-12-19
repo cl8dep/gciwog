@@ -1137,15 +1137,19 @@ func need(x *yaml.Node, vars map[string]string) (Need, error) {
 // projectNeed reads needs:project, where project, job, ref and artifacts: true are all required.
 func projectNeed(x *yaml.Node, vars map[string]string) (Need, error) {
 	n := Need{Artifacts: true}
-	for key, dst := range map[string]*string{"project": &n.Project, "job": &n.Job, "ref": &n.Ref} {
-		v := mapGet(x, key)
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{{"project", &n.Project}, {"job", &n.Job}, {"ref", &n.Ref}} {
+		v := mapGet(x, f.key)
 		if v == nil || expand(v.Value, vars) == "" {
-			return Need{}, fmt.Errorf("project needs %s", key)
+			return Need{}, fmt.Errorf("project needs %s", f.key)
 		}
-		*dst = expand(v.Value, vars)
+		*f.dst = expand(v.Value, vars)
 	}
-	if a := mapGet(x, "artifacts"); a == nil || a.Value != "true" {
-		return Need{}, fmt.Errorf("project needs artifacts: true")
+	var artifacts bool
+	if a := mapGet(x, "artifacts"); a == nil || a.Decode(&artifacts) != nil || !artifacts {
+		return Need{}, fmt.Errorf("artifacts must be true")
 	}
 	return n, nil
 }

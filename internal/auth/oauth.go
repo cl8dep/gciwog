@@ -77,7 +77,7 @@ func (a *Auth) Routes(rt gin.IRouter) {
 			return
 		}
 		token := random()
-		if err := a.sessions.CreateSession(Session{ID: hash(token), Login: u.Login, Name: u.Name, Repos: u.Repos, Expires: time.Now().Add(sessionTTL)}); err != nil {
+		if err := a.sessions.CreateSession(Session{ID: hash(token), Forge: provider, Login: u.Login, Name: u.Name, Repos: u.Repos, Expires: time.Now().Add(sessionTTL)}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

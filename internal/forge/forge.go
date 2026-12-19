@@ -48,6 +48,7 @@ func (e Event) EventType() string {
 // Author is a forge user. ID is the forge's own, and Avatar an image URL when the forge has one.
 type Author struct {
 	ID     string `json:",omitempty"`
+	Login  string `json:",omitempty"` // the forge's login, which sign in matches; empty when the forge gives only a display name
 	Name   string
 	Avatar string `json:",omitempty"`
 }
