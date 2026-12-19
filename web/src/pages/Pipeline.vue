@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { HttpError, get, post, type JUnitCase, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
+import { HttpError, get, post, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
 import Markdown from '../components/Markdown.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
@@ -11,7 +11,8 @@ import NotFound from './NotFound.vue';
 import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
-import { active, ago, clock, label, live, long, stamp } from '../format.ts';
+import { bytes, kind, pct } from '../artifacts.ts';
+import { active, ago, clock, fromNow, label, live, long, stamp } from '../format.ts';
 import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
 import { leafCrumb } from '../crumb.ts';
@@ -25,6 +26,7 @@ const loadedAt = ref(Date.now());
 const running = computed(() => !!p.value && active(p.value.status));
 useTicker(() => running.value);
 const failed = ref('');
+const jobNames = computed(() => Object.fromEntries(p.value?.jobs.map((j) => [j.id, j.name]) ?? []));
 const rows = computed(() => p.value?.jobs.map((job) => ({ job, pipeline: p.value! })) ?? []);
 
 // junit: keyed by job ID string as returned by the API
@@ -61,6 +63,17 @@ const vulnCounts = computed(() => {
 const safeUrl = (u?: string) => !!u && /^https?:\/\//i.test(u);
 const hasVulnReport = ref(false);
 
+const coverageTypes = ['cobertura', 'jacoco'];
+const coverage = ref<{ job: string; jobId: number; report: CoverageReport }[]>([]);
+const coverageTotal = computed(() => {
+  const t = { covered: 0, valid: 0, files: 0 };
+  for (const c of coverage.value) { t.covered += c.report.lines_covered; t.valid += c.report.lines_valid; t.files += c.report.files_total; }
+  return t;
+});
+const coverageFiles = computed(() => coverage.value
+  .flatMap((c) => c.report.files.map((f) => ({ ...f, job: c.job, pct: pct(f.covered, f.valid) })))
+  .sort((a, b) => a.pct - b.pct || a.path.localeCompare(b.path)));
+
 // Aggregate per-job stats for the Jobs table
 const junitByJob = computed(() => {
   if (!junitReports.value || !p.value) return null;
@@ -89,7 +102,7 @@ const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
   if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
-  t.push(['security', 'Security']);
+  t.push(['security', 'Security'], ['artifacts', 'Artifacts'], ['coverage', 'Coverage']);
   return t;
 });
 
@@ -120,13 +133,18 @@ const selectedCase = ref<JUnitCase | null>(null);
 
 const error = ref<HttpError | null>(null);
 
+// Only the latest call applies, and a failed refetch keeps the pipeline already shown.
+let runSeq = 0;
 async function run() {
+  const seq = ++runSeq;
   try {
-    p.value = await get<PipelineDetail>(`/pipelines/${id}`);
+    const data = await get<PipelineDetail>(`/pipelines/${id}`);
+    if (seq !== runSeq) return;
+    p.value = data;
     loadedAt.value = Date.now();
     error.value = null;
   } catch (e) {
-    if (e instanceof HttpError) error.value = e;
+    if (seq === runSeq && !p.value && e instanceof HttpError) error.value = e;
   }
 }
 run();
@@ -144,7 +162,7 @@ useEvents('job', (data) => {
   if (!p.value || ev.pipeline_id !== p.value.id) return;
   const j = p.value.jobs.find((j) => j.id === ev.id);
   if (j) j.status = ev.status;
-  if (['success', 'failed', 'canceled'].includes(ev.status)) loadReports(p.value.id);
+  if (['success', 'failed', 'canceled'].includes(ev.status)) { loadReports(p.value.id); run(); }
 });
 
 // Reports are fetched on load and again whenever a job of the pipeline finishes.
@@ -167,6 +185,17 @@ async function loadReports(pid: number) {
     terraformReport.value = plans.length ? plans[plans.length - 1] : null;
   } catch {
     // no terraform report for this pipeline
+  }
+  try {
+    const results = await Promise.all(coverageTypes.map((t) => get<Record<string, CoverageReport>>(`/pipelines/${pid}/report/${t}`).catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return {};
+      throw e;
+    })));
+    if (seq !== reportSeq) return;
+    coverage.value = results.flatMap((data) => Object.entries(data).map(([jid, report]) => ({ jobId: Number(jid), job: p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? jid, report })))
+      .sort((a, b) => a.job.localeCompare(b.job));
+  } catch {
+    // keep the coverage already shown
   }
   try {
     const types = Object.keys(scanners);
@@ -418,6 +447,93 @@ async function act(path: string) {
           </template>
         </div>
 
+        <div v-else-if="route.query.tab === 'artifacts'" class="gl-p-5">
+          <div v-if="!p.artifacts.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
+            <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
+            <p class="gl-font-bold gl-text-default gl-mb-2">There are no artifacts for this pipeline</p>
+            <p class="gl-text-sm">Configure a job with <code>artifacts:paths</code> or <code>artifacts:reports</code> to show them here.</p>
+          </div>
+          <table v-else role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+            <thead role="rowgroup"><tr role="row">
+              <th role="columnheader"><div>Job</div></th>
+              <th role="columnheader"><div>Artifact</div></th>
+              <th role="columnheader"><div>File</div></th>
+              <th role="columnheader" style="width:100px"><div>Size</div></th>
+              <th role="columnheader" style="width:150px"><div>Expires</div></th>
+              <th role="columnheader" style="width:130px"><div class="gl-text-right">Actions</div></th>
+            </tr></thead>
+            <tbody role="rowgroup">
+              <tr v-for="a in p.artifacts" :key="`${a.job_id}-${a.type}`" role="row">
+                <td role="cell" data-label="Job"><div><RouterLink :to="`/jobs/${a.job_id}`" class="gl-link">{{ jobNames[a.job_id] ?? a.job_id }}</RouterLink></div></td>
+                <td role="cell" data-label="Artifact"><div>{{ kind(a.type) }}</div></td>
+                <td role="cell" data-label="File"><div class="gl-font-monospace gl-break-all">{{ a.filename }}</div></td>
+                <td role="cell" data-label="Size"><div>{{ bytes(a.size) }}</div></td>
+                <td role="cell" data-label="Expires"><div>{{ a.expire_at ? `Expires in ${fromNow(a.expire_at)}` : 'Never expires' }}</div></td>
+                <td role="cell" data-label="Actions">
+                  <div class="gl-flex gl-justify-end gl-gap-2">
+                    <a :href="`/api/v1/jobs/${a.job_id}/artifacts/${a.type}`" class="btn gl-button btn-default btn-sm"><Icon name="download" cls="s16 gl-fill-current gl-button-icon" /><span class="gl-button-text">Download</span></a>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else-if="route.query.tab === 'coverage'" class="gl-p-5">
+          <div v-if="!coverage.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
+            <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
+            <p class="gl-font-bold gl-text-default gl-mb-2">There are no coverage reports for this pipeline</p>
+            <p class="gl-text-sm">Configure a job with <code>artifacts:reports:coverage_report</code> to show results here.</p>
+          </div>
+          <template v-else>
+            <p class="gl-mb-4">
+              <strong class="gl-text-lg">{{ pct(coverageTotal.covered, coverageTotal.valid) }}%</strong>
+              line coverage, {{ coverageTotal.covered }} of {{ coverageTotal.valid }} lines
+              <span v-if="coverage.length > 1" class="gl-text-subtle">(all {{ coverage.length }} reports combined by adding their covered and total lines)</span>
+            </p>
+            <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Jobs</h2>
+            <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+              <thead role="rowgroup"><tr role="row">
+                <th role="columnheader"><div>Job</div></th>
+                <th role="columnheader" style="width:130px"><div>Lines</div></th>
+                <th role="columnheader" style="width:130px"><div>Branches</div></th>
+                <th role="columnheader" style="width:110px"><div>Files</div></th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                <tr v-for="c in coverage" :key="c.jobId" role="row">
+                  <td role="cell" data-label="Job"><div><RouterLink :to="`/jobs/${c.jobId}`" class="gl-link">{{ c.job }}</RouterLink></div></td>
+                  <td role="cell" data-label="Lines"><div>{{ pct(c.report.lines_covered, c.report.lines_valid) }}%</div></td>
+                  <td role="cell" data-label="Branches"><div>{{ c.report.branches_valid ? `${pct(c.report.branches_covered ?? 0, c.report.branches_valid)}%` : '' }}</div></td>
+                  <td role="cell" data-label="Files"><div>{{ c.report.files_total }}</div></td>
+                </tr>
+              </tbody>
+            </table>
+            <h2 class="gl-mt-5 gl-mb-3 gl-text-md gl-font-bold">Files, least covered first</h2>
+            <p v-if="coverageFiles.length < coverageTotal.files" class="gl-mb-3 gl-text-subtle">Showing {{ coverageFiles.length }} of {{ coverageTotal.files }} files</p>
+            <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+              <thead role="rowgroup"><tr role="row">
+                <th role="columnheader"><div>File</div></th>
+                <th v-if="coverage.length > 1" role="columnheader" style="width:160px"><div>Job</div></th>
+                <th role="columnheader" style="width:110px"><div>Lines</div></th>
+                <th role="columnheader" style="width:200px"><div>Coverage</div></th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                <tr v-for="(f, i) in coverageFiles" :key="i" role="row">
+                  <td role="cell" data-label="File"><div class="gl-font-monospace gl-break-all">{{ f.path }}</div></td>
+                  <td v-if="coverage.length > 1" role="cell" data-label="Job"><div>{{ f.job }}</div></td>
+                  <td role="cell" data-label="Lines"><div>{{ f.covered }} / {{ f.valid }}</div></td>
+                  <td role="cell" data-label="Coverage">
+                    <div class="gl-flex gl-items-center gl-gap-3">
+                      <div class="gl-h-2 gl-rounded-full gl-overflow-hidden gl-grow" style="background:var(--gl-color-red-500,#dd2b0e)">
+                        <div class="gl-h-full" style="background:var(--gl-color-green-500,#108548)" :style="{ width: `${f.pct}%` }"></div>
+                      </div>
+                      <span>{{ f.pct }}%</span>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
+        </div>
         <div v-else-if="route.query.tab === 'terraform'" class="gl-p-5">
           <TerraformPlanViewer :plan="terraformReport" />
         </div>

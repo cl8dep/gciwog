@@ -28,10 +28,15 @@ export interface JobDetail extends Job {
   artifacts: Artifact[]; log_expired?: boolean; pipeline: Pipeline; stage_jobs: Job[]; latest_id?: number; can_write: boolean
 }
 export interface ForkPolicy { policy: string; inherited: string }
-export interface PipelineDetail extends Pipeline { jobs: Job[]; upstream?: PipelineRef; can_write: boolean }
+export interface PipelineArtifact extends Artifact { job_id: number }
+export interface PipelineDetail extends Pipeline { jobs: Job[]; artifacts: PipelineArtifact[]; upstream?: PipelineRef; can_write: boolean }
 export interface Trace { offset: number; size: number; next: number; content: string; complete: boolean }
 export interface CreatedRunner extends Runner { token: string; url: string }
 
+export interface CoverageReport {
+  lines_covered: number; lines_valid: number; branches_covered?: number; branches_valid?: number
+  files_total: number; files: { path: string; covered: number; valid: number }[]
+}
 export interface JUnitCase {
   suite: string; name: string; classname?: string; duration: number
   status: 'passed' | 'failed' | 'skipped' | 'error'; message?: string

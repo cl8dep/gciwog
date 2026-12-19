@@ -1,0 +1,20 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bytes, kind, pct } from './artifacts.ts';
+
+test('kind', () => {
+  assert.equal(kind('archive'), 'Archive');
+  assert.equal(kind('cobertura'), 'Cobertura report');
+  assert.equal(kind('container_scanning'), 'Container scanning report');
+});
+
+test('bytes', () => {
+  assert.equal(bytes(512), '512 B');
+  assert.equal(bytes(1536), '1.5 KiB');
+  assert.equal(bytes(5 * 1024 * 1024), '5.0 MiB');
+});
+
+test('pct', () => {
+  assert.equal(pct(1, 3), 33.3);
+  assert.equal(pct(0, 0), 0);
+});
