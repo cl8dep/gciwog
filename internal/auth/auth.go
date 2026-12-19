@@ -3,6 +3,9 @@
 package auth
 
 import (
+	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +31,19 @@ type Auth struct {
 // New signs people in through the given logins (name → provider); a nil or empty map means local mode.
 func New(logins map[string]forge.Login, sessions Sessions, admins []string, publicURL string) *Auth {
 	return &Auth{logins: logins, sessions: sessions, admins: admins, publicURL: strings.TrimSuffix(publicURL, "/")}
+}
+
+// CanRead tells whether login on forge could read repo when they last signed in through that forge; admins
+// can read any. Someone who is not signed in, or whose session ended, is unknown and cannot.
+func (a *Auth) CanRead(forgeName, login, repo string) bool {
+	ss, err := a.sessions.LoginSessions(forgeName, login, time.Now())
+	if err != nil {
+		slog.Error(fmt.Sprintf("sessions: %v", err))
+		return false
+	}
+	return slices.ContainsFunc(ss, func(s Session) bool {
+		return slices.Contains(a.admins, s.Login) || s.Repos[repo] >= forge.Read
+	})
 }
 
 // Enabled tells whether people sign in, as opposed to local mode.

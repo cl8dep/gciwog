@@ -143,7 +143,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		io.WriteString(w, "{}")
 	})
 
-	// A running job downloads the archive of a job it depends on: in its pipeline, or a needs:pipeline:job target.
+	// A running job downloads the archive of a job it depends on: in its pipeline, a needs:pipeline:job target or a needs:project one.
 	rt.GET("/jobs/:id/artifacts", func(c *gin.Context) {
 		w := c.Writer
 		r := c.Request

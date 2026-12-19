@@ -469,3 +469,27 @@ func TestJobs_ScheduledScope(t *testing.T) {
 		}
 	}
 }
+
+func TestCanReadMatchesForgeAndLogin(t *testing.T) {
+	s := openStore(t)
+	exp := time.Now().Add(time.Hour)
+	s.CreateSession(auth.Session{ID: "a", Forge: "github", Login: "ana", Repos: map[string]forge.Access{"acme/other": forge.Read}, Expires: exp})
+	s.CreateSession(auth.Session{ID: "b", Forge: "github", Login: "root", Expires: exp})
+	s.CreateSession(auth.Session{ID: "c", Forge: "forgejo", Login: "old", Repos: map[string]forge.Access{"acme/other": forge.Read}, Expires: time.Now().Add(-time.Minute)})
+	a := auth.New(nil, s, []string{"root"}, "")
+	for _, c := range []struct {
+		forge, login string
+		want         bool
+	}{
+		{"github", "ana", true}, {"github", "Ana", true},
+		{"forgejo", "ana", false},  // the same name on another forge is another person
+		{"github", "bob", false},   // never signed in
+		{"github", "root", true},   // admin
+		{"forgejo", "root", false}, // an admin elsewhere is not one here
+		{"forgejo", "old", false},  // session ended
+	} {
+		if got := a.CanRead(c.forge, c.login, "acme/other"); got != c.want {
+			t.Errorf("%s/%s: %v, want %v", c.forge, c.login, got, c.want)
+		}
+	}
+}

@@ -57,6 +57,7 @@ type Job struct {
 	Needs        []Need // nil: waits for every earlier stage; empty: starts at once
 	Spec         Spec
 	Artifacts    []Artifact // what the runner uploaded
+	Fetch        []*Job     // jobs of other pipelines it was cleared to download from when it started; not persisted
 }
 
 // Warning is a failure that was allowed: GitLab shows it as a warning and the pipeline passes.
@@ -69,8 +70,13 @@ type Need struct {
 	Artifacts bool       `json:"artifacts"`
 	Optional  bool       `json:"optional,omitempty"`
 	Pipeline  int64      `json:"pipeline,omitempty"` // needs:pipeline:job, a pipeline of the same parent-child hierarchy; 0 for the job's own pipeline
+	Project   string     `json:"project,omitempty"`  // needs:project, with Ref: the latest successful run of Job there
+	Ref       string     `json:"ref,omitempty"`
 	instances [][]string // needs:parallel:matrix values, expanded to job names while parsing
 }
+
+// Remote tells whether the need points outside the job's own pipeline.
+func (n Need) Remote() bool { return n.Pipeline != 0 || n.Project != "" }
 
 type Retry struct {
 	Max       int      `json:"max"`

@@ -35,6 +35,8 @@ type Options struct {
 	ArtifactsDir string                 // where uploaded artifacts are kept
 	Forges       map[string]forge.Forge // name used in /hooks/{name} -> implementation
 	Store        *store.Store
+	// CanRead tells whether a signed-in person can read a repository, for needs:project. Nil when nobody signs in.
+	CanRead func(forge, login, repo string) bool
 }
 
 type Server struct {
@@ -43,6 +45,7 @@ type Server struct {
 	kid          string
 	artifactsDir string
 	forges       map[string]forge.Forge
+	canRead      func(forge, login, repo string) bool
 	store        *store.Store
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;
@@ -177,7 +180,7 @@ func (b *logBroadcaster) close(jobID int64) {
 // New creates a coordinator and loads the pipelines saved in the store.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
+		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges, canRead: o.CanRead,
 		store: o.Store, jobs: map[int64]*pipeline.Job{}, tokens: map[string]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
@@ -451,7 +454,7 @@ func upstream(j *pipeline.Job) []*pipeline.Job {
 	var out []*pipeline.Job
 	if j.Needs != nil {
 		for _, n := range j.Needs {
-			if o := j.Pipeline.Job(n.Job); o != nil && n.Pipeline == 0 {
+			if o := j.Pipeline.Job(n.Job); o != nil && !n.Remote() {
 				out = append(out, o)
 			}
 		}
