@@ -12,7 +12,7 @@ Known families:
 
 | Family | Implemented | Issues to track the rest |
 |--------|-------------|--------------------------|
-| `artifacts:reports:<type>` | `junit` (#35), `sast` (#39), `coverage_report` (#40), `cobertura` (#46), `dependency_scanning` (#47) | #47–#57 and future types |
+| `artifacts:reports:<type>` | `junit` (#35), `sast` (#39), `coverage_report` (#40), `cobertura` (#46), `dependency_scanning` (#47) | #48–#57 and future types |
 | Forge integrations | GitHub, Forgejo/Gogs | #6 (Bitbucket DC), #8 (Azure DevOps), and any new forge |
 
 Before opening a PR that implements one member, check that all siblings have an open issue. If any are missing, create them in the same commit/PR cycle, not after.
