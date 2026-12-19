@@ -184,25 +184,29 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 		// The fork's branch is not in this repository; its commits are, under the pull request's ref.
 		refspec = fmt.Sprintf("+refs/pull/%d/head:refs/remotes/origin/%s", p.Event.MergeRequest.IID, p.Event.Ref)
 	}
+	gitInfo := map[string]any{
+		"repo_url": cloneURL, "ref": p.Event.Ref, "sha": p.Event.Sha, "before_sha": p.Event.Sha,
+		"ref_type": refType, "depth": 20, "refspecs": []string{refspec},
+	}
+	if len(p.Event.Sha) == 64 {
+		gitInfo["repo_object_format"] = "sha256" // or the runner makes a SHA-1 repository and cannot fetch
+	}
 	return map[string]any{
 		"id":              j.ID,
 		"token":           j.Token,
 		"allow_git_fetch": true,
 		"job_info":        map[string]any{"name": j.Name, "stage": j.Stage, "project_id": 1, "project_name": p.Event.Repo, "pipeline_id": p.ID},
-		"git_info": map[string]any{
-			"repo_url": cloneURL, "ref": p.Event.Ref, "sha": p.Event.Sha, "before_sha": p.Event.Sha,
-			"ref_type": refType, "depth": 20, "refspecs": []string{refspec},
-		},
-		"runner_info":  map[string]any{"timeout": timeout},
-		"variables":    vars,
-		"steps":        steps,
-		"image":        image,
-		"services":     orEmpty(j.Spec.Services),
-		"artifacts":    orEmpty(j.Spec.Artifacts),
-		"cache":        orEmpty(j.Spec.Cache),
-		"credentials":  []any{},
-		"dependencies": deps,
-		"features":     map[string]any{"trace_sections": true},
+		"git_info":        gitInfo,
+		"runner_info":     map[string]any{"timeout": timeout},
+		"variables":       vars,
+		"steps":           steps,
+		"image":           image,
+		"services":        orEmpty(j.Spec.Services),
+		"artifacts":       orEmpty(j.Spec.Artifacts),
+		"cache":           orEmpty(j.Spec.Cache),
+		"credentials":     []any{},
+		"dependencies":    deps,
+		"features":        map[string]any{"trace_sections": true},
 	}
 }
 

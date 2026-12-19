@@ -120,6 +120,7 @@ type takenJob struct {
 		RepoURL  string   `json:"repo_url"`
 		RefType  string   `json:"ref_type"`
 		Refspecs []string `json:"refspecs"`
+		Format   string   `json:"repo_object_format"`
 	} `json:"git_info"`
 	Variables []struct {
 		Key, Value          string
@@ -1459,5 +1460,24 @@ func TestUnregisterDeletedRunner(t *testing.T) {
 	}
 	if code := r.do("DELETE", "/api/v4/runners", "", body, nil).StatusCode; code != http.StatusNoContent {
 		t.Errorf("unregister: %d", code)
+	}
+}
+
+// A SHA-256 repository: without its object format the runner makes a SHA-1 one and cannot fetch.
+func TestSHA256Repository(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	f := &fakeForge{config: "build: {script: [x]}\n", event: &forge.Event{Repo: "acme/app", Ref: "main", Sha: sha}}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	if j := r.take(); j == nil || j.GitInfo.Format != "sha256" {
+		t.Fatalf("git info: %+v", j)
+	}
+	f.event = &forge.Event{Repo: "acme/app", Ref: "main", Sha: strings.Repeat("ab", 20)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 2)
+	if j := r.take(); j == nil || j.GitInfo.Format != "" {
+		t.Fatalf("a SHA-1 repository: %+v", j)
 	}
 }
