@@ -30,6 +30,8 @@ func For(artifactType string) Parser {
 		return performanceParser{artifactType}
 	case "container_scanning", "dependency_scanning":
 		return vulnerabilityParser{name: artifactType}
+	case "cobertura", "jacoco":
+		return coverageParser{artifactType}
 	default:
 		return nil
 	}

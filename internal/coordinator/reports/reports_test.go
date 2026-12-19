@@ -2,6 +2,7 @@ package reports_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -271,5 +272,96 @@ func TestVulnerabilityParserSkipsOtherKeysAndRejectsBadJSON(t *testing.T) {
 		if _, err := For("dependency_scanning").Parse(strings.NewReader(bad)); err == nil {
 			t.Errorf("%q should fail", bad)
 		}
+	}
+}
+
+const sampleCobertura = `<?xml version="1.0"?>
+<coverage line-rate="0.6" branch-rate="0.5" lines-covered="3" lines-valid="5" branches-covered="1" branches-valid="2" version="1.9">
+  <packages>
+    <package name="app">
+      <classes>
+        <class name="app.Main" filename="app/main.go" line-rate="1">
+          <methods><method name="run"><lines><line number="1" hits="1"/></lines></method></methods>
+          <lines><line number="1" hits="1"/><line number="2" hits="4"/></lines>
+        </class>
+        <class name="app.Util" filename="app/util.go" line-rate="0.33">
+          <lines><line number="1" hits="1"/><line number="2" hits="0"/><line number="3" hits="0"/></lines>
+        </class>
+      </classes>
+    </package>
+  </packages>
+</coverage>`
+
+const sampleJaCoCo = `<?xml version="1.0"?>
+<report name="demo">
+  <package name="com/acme">
+    <class name="com/acme/A"><method name="m" desc="()V"><counter type="LINE" missed="9" covered="9"/></method></class>
+    <sourcefile name="A.java">
+      <line nr="1" mi="0" ci="3" mb="0" cb="0"/>
+      <counter type="LINE" missed="1" covered="3"/>
+      <counter type="BRANCH" missed="2" covered="2"/>
+    </sourcefile>
+    <sourcefile name="B.java"><counter type="LINE" missed="0" covered="4"/></sourcefile>
+    <counter type="LINE" missed="1" covered="7"/>
+  </package>
+  <counter type="BRANCH" missed="2" covered="2"/>
+  <counter type="LINE" missed="1" covered="7"/>
+</report>`
+
+func parseCoverage(t *testing.T, typ, in string) *Coverage {
+	t.Helper()
+	data, err := For(typ).Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data.(*Coverage)
+}
+
+func TestCoberturaParser(t *testing.T) {
+	c := parseCoverage(t, "cobertura", sampleCobertura)
+	if c.LinesCovered != 3 || c.LinesValid != 5 || c.FilesTotal != 2 || c.BranchesCovered != 1 || c.BranchesValid != 2 {
+		t.Errorf("totals: %+v", c)
+	}
+	if len(c.Files) != 2 || c.Files[0].Path != "app/util.go" || c.Files[0].Covered != 1 || c.Files[0].Valid != 3 {
+		t.Errorf("files must be lowest coverage first and ignore method lines: %+v", c.Files)
+	}
+}
+
+func TestJaCoCoParser(t *testing.T) {
+	c := parseCoverage(t, "jacoco", sampleJaCoCo)
+	if c.LinesCovered != 7 || c.LinesValid != 8 || c.FilesTotal != 2 || c.BranchesCovered != 2 || c.BranchesValid != 4 {
+		t.Errorf("totals: %+v", c)
+	}
+	if c.Files[0].Path != "com/acme/A.java" || c.Files[0].Covered != 3 || c.Files[0].Valid != 4 {
+		t.Errorf("files: %+v", c.Files)
+	}
+}
+
+func TestCoverageParserRejectsBadInput(t *testing.T) {
+	for _, tc := range []struct{ typ, in string }{
+		{"cobertura", "<coverage><packages>"},
+		{"cobertura", ""},
+		{"cobertura", sampleJaCoCo},
+		{"jacoco", sampleCobertura},
+	} {
+		if _, err := For(tc.typ).Parse(strings.NewReader(tc.in)); err == nil {
+			t.Errorf("%s accepted %.30q", tc.typ, tc.in)
+		}
+	}
+}
+
+func TestCoverageParserCapsFilesButNotTotals(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<coverage><packages><package><classes>`)
+	for i := range 600 {
+		fmt.Fprintf(&b, `<class filename="f%03d.go"><lines><line number="1" hits="%d"/><line number="2" hits="1"/></lines></class>`, i, i%2)
+	}
+	b.WriteString(`</classes></package></packages></coverage>`)
+	c := parseCoverage(t, "cobertura", b.String())
+	if len(c.Files) != 500 || c.FilesTotal != 600 || c.LinesValid != 1200 || c.LinesCovered != 900 {
+		t.Errorf("cap: %d files, %+v", len(c.Files), c)
+	}
+	if c.Files[0].Covered != 1 {
+		t.Errorf("the capped list must keep the least covered: %+v", c.Files[0])
 	}
 }
