@@ -6,6 +6,7 @@ import { get, session, type User } from './api.ts';
 import Avatar from './components/Avatar.vue';
 import ConfirmModal from './components/ConfirmModal.vue';
 import Icon from './components/Icon.vue';
+import { leafCrumb } from './crumb.ts';
 
 const route = useRoute();
 
@@ -18,6 +19,7 @@ const crumbs = computed(() => {
   const [text, href] = sections[nav];
   const out: { text: string; href: string }[] = [{ text, href }];
   if (route.params.id) out.push({ text: `#${route.params.id}`, href: route.path });
+  if (route.query.job && leafCrumb.value) out.push({ text: leafCrumb.value, href: route.fullPath });
   if (route.meta.crumb) out.push({ text: route.meta.crumb as string, href: route.path });
   return out;
 });
