@@ -176,6 +176,11 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 				"artifacts_file": map[string]any{"filename": a.Filename, "size": a.Size}})
 		}
 	}
+	// Without it the runner creates a SHA-1 repository and cannot fetch from a SHA-256 one.
+	objectFormat := "sha1"
+	if len(p.Event.Sha) == 64 {
+		objectFormat = "sha256"
+	}
 	refType, refspec := "branch", "+refs/heads/"+p.Event.Ref+":refs/remotes/origin/"+p.Event.Ref
 	switch {
 	case p.Event.Tag:
@@ -191,7 +196,7 @@ func (s *Server) payload(j *pipeline.Job, rn *store.Runner, cloneURL string) map
 		"job_info":        map[string]any{"name": j.Name, "stage": j.Stage, "project_id": 1, "project_name": p.Event.Repo, "pipeline_id": p.ID},
 		"git_info": map[string]any{
 			"repo_url": cloneURL, "ref": p.Event.Ref, "sha": p.Event.Sha, "before_sha": p.Event.Sha,
-			"ref_type": refType, "depth": 20, "refspecs": []string{refspec},
+			"ref_type": refType, "depth": 20, "refspecs": []string{refspec}, "repo_object_format": objectFormat,
 		},
 		"runner_info":  map[string]any{"timeout": timeout},
 		"variables":    vars,
