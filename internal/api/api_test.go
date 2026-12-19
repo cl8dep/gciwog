@@ -74,7 +74,7 @@ func newEnvForges(t *testing.T, login forge.Login, secretKey []byte, forgeURLs m
 	a := auth.New(logins, st, nil, "http://ci")
 	rt := gin.New()
 	a.Routes(rt)
-	api.Routes(rt, st, srv, a, forgeURLs)
+	api.Routes(rt, st, srv, a, forgeURLs, "v1.2.3")
 	ts := httptest.NewServer(rt)
 	t.Cleanup(func() { ts.Close(); st.Close() })
 	return &env{t, srv, st, ts.URL}
