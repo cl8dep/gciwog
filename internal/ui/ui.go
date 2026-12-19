@@ -2,6 +2,8 @@
 package ui
 
 import (
+	"bytes"
+	"html"
 	"io/fs"
 	"net/http"
 	"path"
@@ -14,11 +16,13 @@ import (
 )
 
 // Routes serves sign in, the app's files, and index.html for every other page so the app's router shows it.
-func Routes(e *gin.Engine, a *auth.Auth) {
+func Routes(e *gin.Engine, a *auth.Auth, publicURL string) {
 	a.Routes(e)
 	dist, _ := fs.Sub(web.Dist, "dist")
 	files := http.FileServerFS(dist)
 	index, _ := fs.ReadFile(dist, "index.html")
+	// Link previews only load an og:image given as an absolute URL.
+	index = bytes.ReplaceAll(index, []byte(`content="/og.png"`), []byte(`content="`+html.EscapeString(publicURL)+`/og.png"`))
 	e.NoRoute(func(c *gin.Context) {
 		r := c.Request
 		// No other site may frame the app, where a click could cancel or retry a job (clickjacking).

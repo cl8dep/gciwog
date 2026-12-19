@@ -253,7 +253,7 @@ func main() {
 	rt.Use(gin.Recovery())
 	srv.Routes(rt)
 	api.Routes(rt, st, srv, a, forgeURLs)
-	ui.Routes(rt, a)
+	ui.Routes(rt, a, publicURL)
 	slog.Info(fmt.Sprintf("listening on %s, UI at %s", *addr, publicURL))
 	log.Fatal(http.ListenAndServe(*addr, rt.Handler()))
 }
