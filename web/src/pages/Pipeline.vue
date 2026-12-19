@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { HttpError, get, post, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport } from '../api.ts';
+import { HttpError, get, post, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport, type LicenseReport } from '../api.ts';
 import Markdown from '../components/Markdown.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
@@ -12,6 +12,7 @@ import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
 import { bytes, kind, pct } from '../artifacts.ts';
+import { byLicense, mergeLicenses } from '../licenses.ts';
 import { active, ago, clock, fromNow, label, live, long, stamp, startsIn } from '../format.ts';
 import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
@@ -63,6 +64,12 @@ const vulnCounts = computed(() => {
 const safeUrl = (u?: string) => !!u && /^https?:\/\//i.test(u);
 const hasVulnReport = ref(false);
 
+const sboms = ref<{ job: string; jobId: number; report: LicenseReport }[]>([]);
+const licenses = computed(() => mergeLicenses(sboms.value));
+const licenseFilter = ref('');
+const licenseRows = computed(() => byLicense(licenses.value.components, licenseFilter.value));
+const licenseUrl = (u?: string) => (safeUrl(u) ? u : undefined);
+
 const coverageTypes = ['cobertura', 'jacoco'];
 const coverage = ref<{ job: string; jobId: number; report: CoverageReport }[]>([]);
 const coverageTotal = computed(() => {
@@ -102,7 +109,7 @@ const tabs = computed(() => {
   const t: [string, string][] = [['pipeline', 'Pipeline'], ['jobs', 'Jobs']];
   if (junitReports.value !== null) t.push(['tests', 'Tests']);
   if (terraformReport.value !== null) t.push(['terraform', 'Terraform']);
-  t.push(['security', 'Security'], ['coverage', 'Coverage'], ['artifacts', 'Artifacts']);
+  t.push(['security', 'Security'], ['licenses', 'Licenses'], ['coverage', 'Coverage'], ['artifacts', 'Artifacts']);
   return t;
 });
 
@@ -193,6 +200,18 @@ async function loadReports(pid: number) {
       .sort((a, b) => a.job.localeCompare(b.job));
   } catch {
     // keep the coverage already shown
+  }
+  try {
+    const data = await get<Record<string, LicenseReport>>(`/pipelines/${pid}/report/cyclonedx`).catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return {};
+      throw e;
+    });
+    if (seq !== reportSeq) return;
+    sboms.value = Object.entries(data).map(([jid, report]) => ({ jobId: Number(jid), job: p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? jid, report }))
+      .sort((a, b) => a.job.localeCompare(b.job));
+    if (licenseFilter.value && !licenses.value.summary.some((r) => r.license === licenseFilter.value)) licenseFilter.value = '';
+  } catch {
+    // keep the licenses already shown
   }
   try {
     const types = Object.keys(scanners);
@@ -409,7 +428,7 @@ async function act(path: string) {
             <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
             <template v-if="hasVulnReport">
               <p class="gl-font-bold gl-text-default gl-mb-2">The scanning reports list no findings</p>
-              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM; its CycloneDX SBOM is not shown here.</p>
+              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM; its CycloneDX SBOM is listed in the Licenses tab.</p>
             </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
@@ -474,6 +493,60 @@ async function act(path: string) {
               </tr>
             </tbody>
           </table>
+        </div>
+        <div v-else-if="route.query.tab === 'licenses'" class="gl-p-5">
+          <div v-if="!sboms.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
+            <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
+            <p class="gl-font-bold gl-text-default gl-mb-2">There are no license reports for this pipeline</p>
+            <p class="gl-text-sm">Configure a job with <code>artifacts:reports:cyclonedx</code> to show results here.</p>
+          </div>
+          <template v-else>
+            <p class="gl-mb-4">
+              <strong class="gl-text-lg">{{ licenses.total }}</strong> components,
+              <strong>{{ licenses.distinct }}</strong> distinct licenses,
+              <strong>{{ licenses.unlicensed }}</strong> with no license
+            </p>
+            <h2 class="gl-mt-0 gl-mb-3 gl-text-md gl-font-bold">Licenses</h2>
+            <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+              <thead role="rowgroup"><tr role="row">
+                <th role="columnheader"><div>License</div></th>
+                <th role="columnheader" style="width:110px"><div>Components</div></th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                <tr v-for="r in licenses.summary" :key="r.license" role="row">
+                  <td role="cell" data-label="License"><div>
+                    <button type="button" class="btn btn-link gl-p-0 gl-text-left" :aria-pressed="licenseFilter === r.license" :class="{ 'gl-font-bold': licenseFilter === r.license }" @click="licenseFilter = licenseFilter === r.license ? '' : r.license">{{ r.license }}</button>
+                  </div></td>
+                  <td role="cell" data-label="Components"><div>{{ r.count }}</div></td>
+                </tr>
+              </tbody>
+            </table>
+            <h2 class="gl-mt-5 gl-mb-3 gl-text-md gl-font-bold">Components<template v-if="licenseFilter"> with license {{ licenseFilter }}</template></h2>
+            <p class="gl-mb-3 gl-text-subtle">
+              Showing {{ licenseRows.length }} of {{ licenseFilter ? licenses.summary.find((r) => r.license === licenseFilter)?.count : licenses.total }}
+              <button v-if="licenseFilter" type="button" class="btn btn-link gl-p-0 gl-ml-2" @click="licenseFilter = ''">Clear filter</button>
+            </p>
+            <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
+              <thead role="rowgroup"><tr role="row">
+                <th role="columnheader"><div>Name</div></th>
+                <th role="columnheader" style="width:140px"><div>Version</div></th>
+                <th role="columnheader"><div>Licenses</div></th>
+                <th role="columnheader" style="width:200px"><div>Job</div></th>
+              </tr></thead>
+              <tbody role="rowgroup">
+                <tr v-for="(c, i) in licenseRows" :key="i" role="row">
+                  <td role="cell" data-label="Name"><div class="gl-break-all" :title="c.purl">{{ c.name }}</div></td>
+                  <td role="cell" data-label="Version"><div class="gl-break-all">{{ c.version }}</div></td>
+                  <td role="cell" data-label="Licenses"><div class="gl-break-all">
+                    <a v-if="licenseUrl(c.license_url)" :href="licenseUrl(c.license_url)" target="_blank" rel="noopener noreferrer" class="gl-link">{{ c.licenses?.join(', ') }}</a>
+                    <template v-else-if="c.licenses?.length">{{ c.licenses.join(', ') }}</template>
+                    <span v-else class="gl-text-subtle">Unknown</span>
+                  </div></td>
+                  <td role="cell" data-label="Job"><div><RouterLink :to="`/jobs/${c.jobId}`" class="gl-link">{{ c.job }}</RouterLink></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </template>
         </div>
         <div v-else-if="route.query.tab === 'coverage'" class="gl-p-5">
           <div v-if="!coverage.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">

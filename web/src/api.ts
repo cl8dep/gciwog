@@ -57,6 +57,9 @@ export interface Vulnerability {
 
 export interface VulnerabilityReport { total: number; counts: Record<string, number>; vulnerabilities: Vulnerability[] }
 
+export interface Component { name: string; version?: string; purl?: string; licenses?: string[]; license_url?: string }
+export interface LicenseReport { total: number; unlicensed: number; licenses: Record<string, number>; components: Component[] }
+
 export interface Delivery {
   id: number;
   received_at: string;

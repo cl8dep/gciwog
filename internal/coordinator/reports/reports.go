@@ -32,6 +32,8 @@ func For(artifactType string) Parser {
 		return vulnerabilityParser{name: artifactType}
 	case "cobertura", "jacoco":
 		return coverageParser{artifactType}
+	case "cyclonedx":
+		return cyclonedxParser{}
 	default:
 		return nil
 	}
