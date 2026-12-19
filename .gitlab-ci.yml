@@ -1,5 +1,4 @@
-# The same checks as .github/workflows/ci.yml, run by gciwog itself: on every pull request and
-# push to main. The server embeds the built web app, so the app is built first and handed over
+# The repository's CI, run by gciwog itself: on every pull request and push to main. The server embeds the built web app, so the app is built first and handed over
 # as an artifact.
 workflow:
   rules:
