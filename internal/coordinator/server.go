@@ -5,6 +5,7 @@ package coordinator
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,8 @@ type Options struct {
 
 type Server struct {
 	publicURL    string
+	signer       *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
+	kid          string
 	artifactsDir string
 	forges       map[string]forge.Forge
 	store        *store.Store
@@ -173,6 +176,13 @@ func New(o Options) (*Server, error) {
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
 		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, runners: map[string]cachedRunner{},
 	}
+	switch key, err := o.Store.SigningKey(); {
+	case errors.Is(err, store.ErrNoSecretKey):
+	case err != nil:
+		slog.Info(fmt.Sprintf("id_tokens are disabled: %v", err))
+	default:
+		s.signer, s.kid = key, thumbprint(&key.PublicKey)
+	}
 	ps, err := o.Store.Load()
 	if err != nil {
 		return nil, fmt.Errorf("loading pipelines: %w", err)
@@ -264,6 +274,7 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 // Routes registers the runner API and the forge webhooks.
 func (s *Server) Routes(rt gin.IRouter) {
 	s.runnerAPI(rt.Group("/api/v4"))
+	s.oidcRoutes(rt)
 	rt.POST("/hooks/:forge", s.webhook)
 }
 

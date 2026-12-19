@@ -65,6 +65,7 @@ A single Go binary that:
 - **Artifacts and caches:** artifacts passed between jobs and downloadable from the UI, reports, `cache` with `key:files`.
 - **Tags and releases:** tag pipelines with `CI_COMMIT_TAG`, and `release` publishes a GitHub Release.
 - **Pull requests:** merge request pipelines with GitLab's `CI_MERGE_REQUEST_*` variables and `CI_OPEN_MERGE_REQUESTS`, so the usual `workflow:rules` work.
+- **Cloud credentials without stored keys:** `id_tokens` gives jobs OIDC tokens signed by gciwog, for workload identity federation on AWS, GCP, Azure or Vault.
 - **Control:** play manual jobs, retry jobs, cancel jobs or pipelines, and auto-cancel of redundant pipelines.
 - **Access:** sign in with the forge; people see the pipelines of the repositories they can read and act on those they can write to.
 - **Runners:** any number of `gitlab-runner` instances, each with its own token and tags, managed from the UI.

@@ -386,7 +386,26 @@ func (s *Server) runnerAPI(rt gin.IRouter) {
 		}
 		s.mu.Lock()
 		body := s.payload(j, rn, cloneURL)
+		tokens, err := s.idTokens(j, rn, body["variables"].([]map[string]any))
+		if err != nil {
+			msg := []byte("ERROR: " + err.Error() + "\n")
+			if s.store.AppendTrace(j.ID, len(j.Trace), msg) == nil {
+				j.Trace = append(j.Trace, msg...)
+			}
+			var changed []change
+			switch j.State {
+			case pipeline.Running:
+				changed = s.finish(j, pipeline.Failed, "api_failure", 0)
+			case pipeline.Canceling: // canceled while the clone URL was being made
+				changed = s.finish(j, pipeline.Canceled, "", 0)
+			}
+			s.mu.Unlock()
+			s.reportAll(changed)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.mu.Unlock()
+		body["variables"] = append(body["variables"].([]map[string]any), tokens...)
 		slog.Info(fmt.Sprintf("job %d (%s) -> runner %d (%s)", j.ID, j.Name, rn.ID, rn.Name))
 		s.report(j, pipeline.Running)
 		s.bus.publish("job", jobEvent{ID: j.ID, PipelineID: j.Pipeline.ID, Name: j.Name, Status: pipeline.Running})
