@@ -25,7 +25,7 @@ func TestRunnerCmd(t *testing.T) {
 		return out.String(), err
 	}
 
-	for _, args := range [][]string{{}, {"create"}, {"create", "--name", "x"}, {"delete"}, {"delete", "nope"}, {"delete", "99"}, {"rename"}, {"list", "--config", "x"}, {"create", "--name", "x", "--run-untagged", "extra"}} {
+	for _, args := range [][]string{{}, {"create"}, {"create", "--name", "x"}, {"delete"}, {"delete", "nope"}, {"delete", "--bogus", "1"}, {"delete", "99"}, {"rename"}, {"list", "--config", "x"}, {"create", "--name", "x", "--run-untagged", "extra"}} {
 		if _, err := run(args...); err == nil {
 			t.Errorf("runner %v: want an error", args)
 		}
@@ -60,5 +60,16 @@ func TestRunnerCmd(t *testing.T) {
 	}
 	if r, _ := st.RunnerByToken(m[1]); r != nil {
 		t.Error("the deleted runner's token still authenticates")
+	}
+}
+
+func TestRunnerDeleteStorageError(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ci.db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if err := runnerCmd(st, "https://ci.example.com", []string{"delete", "1"}, &bytes.Buffer{}); err == nil {
+		t.Error("delete with the store closed: want an error")
 	}
 }

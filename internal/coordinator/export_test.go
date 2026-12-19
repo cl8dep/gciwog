@@ -6,3 +6,6 @@ func (s *Server) AgeRunnerContacts() {
 	defer s.runnersMu.Unlock()
 	clear(s.contactSaved)
 }
+
+// CloseStore closes the server's store, to exercise storage errors.
+func (s *Server) CloseStore() error { return s.store.Close() }
