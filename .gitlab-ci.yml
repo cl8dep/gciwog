@@ -26,10 +26,12 @@ web:
     - cd web
     - pnpm config set store-dir "$CI_PROJECT_DIR/.pnpm-store"
     - pnpm install --frozen-lockfile
-    - pnpm test
+    - pnpm test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=junit.xml
     - pnpm build
   artifacts:
     paths: [web/dist/]
+    reports:
+      junit: web/junit.xml
     expire_in: 1 day
 
 server:
@@ -48,4 +50,8 @@ server:
     # Only tracked files: the module cache lives in the project dir and must not be checked.
     - test -z "$(gofmt -l $(git ls-files '*.go'))" || { gofmt -l $(git ls-files '*.go'); exit 1; }
     - go vet ./...
-    - go test ./...
+    - go run gotest.tools/gotestsum@v1.12.3 --junitfile junit.xml -- ./...
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
