@@ -102,6 +102,13 @@ function toggle(section: string) {
               </template>
             </div>
           </div>
+          <div class="gl-flex gl-flex-col gl-gap-1 gl-sticky gl-bottom-0 gl-bg-strong gl-mx-5 gl-border-t gl-border-t-default gl-py-4 gl-text-sm gl-text-subtle">
+            <span class="gl-font-bold gl-text-default">About</span>
+            <span>gciwog by Arael Espinosa</span>
+            <a href="mailto:contact@araelespinosa.dev">contact@araelespinosa.dev</a>
+            <a href="https://github.com/cl8dep/gciwog" target="_blank" rel="noopener">Source on GitHub</a>
+            <a href="https://github.com/cl8dep/gciwog/wiki" target="_blank" rel="noopener">Documentation</a>
+          </div>
         </nav>
       </div>
       <div class="panels-container gl-flex gl-gap-3">
