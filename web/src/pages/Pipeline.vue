@@ -33,10 +33,10 @@ const rank = (sev: string) => { const i = severityRank.indexOf(sev.toLowerCase()
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string; scanner: string })[]>([]);
 const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning' };
-const selectedVuln = ref<Vulnerability | null>(null);
+const selectedVuln = ref<(Vulnerability & { job?: string; scanner?: string }) | null>(null);
 const vulnDialog = ref<HTMLElement>();
 let vulnOpener: HTMLElement | null = null;
-function openVuln(v: Vulnerability, e: Event) {
+function openVuln(v: Vulnerability & { job?: string; scanner?: string }, e: Event) {
   vulnOpener = e.currentTarget as HTMLElement;
   selectedVuln.value = v;
   nextTick(() => vulnDialog.value?.focus());
@@ -157,7 +157,11 @@ async function loadReports(pid: number) {
   }
   try {
     const types = Object.keys(scanners);
-    const results = await Promise.all(types.map((t) => get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/${t}`).catch(() => ({}))));
+    // Only a 404 means the pipeline has no such report; any other failure keeps what is shown.
+    const results = await Promise.all(types.map((t) => get<Record<string, VulnerabilityReport>>(`/pipelines/${pid}/report/${t}`).catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return {};
+      throw e;
+    })));
     if (seq !== reportSeq) return;
     const totals = { total: 0, counts: {} as Record<string, number> };
     const found: typeof vulnerabilities.value = [];
@@ -364,7 +368,10 @@ async function act(path: string) {
         <div v-else-if="route.query.tab === 'security'" class="gl-p-5">
           <div v-if="!vulnerabilities.length" class="gl-flex gl-flex-col gl-items-center gl-py-10 gl-text-center gl-text-subtle">
             <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
-            <p v-if="hasVulnReport" class="gl-font-bold gl-text-default gl-mb-2">The scanning reports have no findings</p>
+            <template v-if="hasVulnReport">
+              <p class="gl-font-bold gl-text-default gl-mb-2">The scanning reports list no findings</p>
+              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM; its CycloneDX SBOM is not shown here.</p>
+            </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
               <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code> or <code>artifacts:reports:dependency_scanning</code> to show results here.</p>
@@ -500,6 +507,14 @@ async function act(path: string) {
             <tr class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold" style="width:140px">Severity</td>
               <td class="gl-py-2 gl-capitalize">{{ selectedVuln.severity.toLowerCase() }}</td>
+            </tr>
+            <tr v-if="selectedVuln.scanner" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Scanner</td>
+              <td class="gl-py-2">{{ selectedVuln.scanner }}</td>
+            </tr>
+            <tr v-if="selectedVuln.job" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Job</td>
+              <td class="gl-py-2">{{ selectedVuln.job }}</td>
             </tr>
             <tr v-if="selectedVuln.cve" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">CVE</td>
