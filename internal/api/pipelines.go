@@ -98,7 +98,7 @@ func (s *server) getPipeline(c *gin.Context) {
 	for _, j := range p.Current() {
 		arts := slices.Clone(j.Artifacts)
 		slices.SortStableFunc(arts, func(a, b pipeline.Artifact) int {
-			return cmp.Compare(archiveLast(a), archiveLast(b))
+			return cmp.Compare(archiveFirst(a), archiveFirst(b))
 		})
 		for _, a := range arts {
 			if !a.ExpireAt.IsZero() && !a.ExpireAt.After(now) {
@@ -206,8 +206,8 @@ func (s *server) downstream(c *gin.Context, jobIDs []int64) (map[int64]*pipeline
 	return m, err
 }
 
-// archiveLast is 0 for the archive, so it sorts before the reports.
-func archiveLast(a pipeline.Artifact) int {
+// archiveFirst is 0 for the archive, so it sorts before the reports.
+func archiveFirst(a pipeline.Artifact) int {
 	if a.Type == "archive" {
 		return 0
 	}

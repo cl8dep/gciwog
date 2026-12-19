@@ -187,10 +187,7 @@ async function loadReports(pid: number) {
     // no terraform report for this pipeline
   }
   try {
-    const results = await Promise.all(coverageTypes.map((t) => get<Record<string, CoverageReport>>(`/pipelines/${pid}/report/${t}`).catch((e) => {
-      if (e instanceof HttpError && e.status === 404) return {};
-      throw e;
-    })));
+    const results = await Promise.all(coverageTypes.map((t) => get<Record<string, CoverageReport>>(`/pipelines/${pid}/report/${t}`)));
     if (seq !== reportSeq) return;
     coverage.value = results.flatMap((data) => Object.entries(data).map(([jid, report]) => ({ jobId: Number(jid), job: p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? jid, report })))
       .sort((a, b) => a.job.localeCompare(b.job));
@@ -460,7 +457,7 @@ async function act(path: string) {
               <th role="columnheader"><div>File</div></th>
               <th role="columnheader" style="width:100px"><div>Size</div></th>
               <th role="columnheader" style="width:150px"><div>Expires</div></th>
-              <th role="columnheader" style="width:130px"><div class="gl-text-right">Actions</div></th>
+              <th role="columnheader" style="width:160px"><div class="gl-text-right">Actions</div></th>
             </tr></thead>
             <tbody role="rowgroup">
               <tr v-for="a in p.artifacts" :key="`${a.job_id}-${a.type}`" role="row">
@@ -471,7 +468,7 @@ async function act(path: string) {
                 <td role="cell" data-label="Expires"><div>{{ a.expire_at ? `Expires in ${fromNow(a.expire_at)}` : 'Never expires' }}</div></td>
                 <td role="cell" data-label="Actions">
                   <div class="gl-flex gl-justify-end gl-gap-2">
-                    <a :href="`/api/v1/jobs/${a.job_id}/artifacts/${a.type}`" class="btn gl-button btn-default btn-sm"><Icon name="download" cls="s16 gl-fill-current gl-button-icon" /><span class="gl-button-text">Download</span></a>
+                    <a :href="`/api/v1/jobs/${a.job_id}/artifacts/${a.type}`" class="btn gl-button btn-default btn-sm gl-whitespace-nowrap"><Icon name="download" cls="s16 gl-fill-current gl-button-icon" /><span class="gl-button-text">Download</span></a>
                   </div>
                 </td>
               </tr>
