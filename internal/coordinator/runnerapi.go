@@ -235,17 +235,45 @@ type runnerRequest struct {
 	} `json:"info"`
 }
 
+// runnerTTL is how long a runner read from the store is trusted, so a runner created or
+// deleted by another process (gciwog runner) takes effect within it.
+const runnerTTL = time.Minute
+
+type cachedRunner struct {
+	*store.Runner
+	loaded time.Time
+}
+
 // runner authenticates a runner request and records the contact. Call it with the lock held.
 func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, *runnerRequest) {
 	var req runnerRequest
 	json.NewDecoder(r.Body).Decode(&req)
-	rn := s.runners[hashToken(req.Token)]
-	if req.Token == "" || rn == nil {
+	if req.Token == "" {
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return nil, nil
 	}
-	// Persist at most once a minute: runners poll every few seconds.
-	persist := time.Since(rn.Contacted) > time.Minute || rn.Version != req.Info.Version
+	c, ok := s.runners[req.Token]
+	if !ok || time.Since(c.loaded) > runnerTTL {
+		rn, err := s.store.RunnerByToken(req.Token)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return nil, nil
+		}
+		if rn == nil {
+			delete(s.runners, req.Token)
+			http.Error(w, "403 Forbidden", http.StatusForbidden)
+			return nil, nil
+		}
+		if ok && c.Contacted.After(rn.Contacted) {
+			rn.Contacted = c.Contacted // saved at most every runnerTTL/2, so memory can be newer
+		}
+		c = cachedRunner{rn, time.Now()}
+		s.runners[req.Token] = c
+	}
+	rn := c.Runner
+	// Persist at most every 30 seconds: runners poll every few seconds, and the runners
+	// page reads the store and shows a runner online for a minute after its last contact.
+	persist := time.Since(rn.Contacted) > runnerTTL/2 || rn.Version != req.Info.Version
 	rn.Contacted = time.Now()
 	if req.Info.Version != "" {
 		rn.Version, rn.Executor = req.Info.Version, req.Info.Executor

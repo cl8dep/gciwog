@@ -92,12 +92,15 @@ func TestPipelines_Filter(t *testing.T) {
 
 func TestRunner_CRUD(t *testing.T) {
 	s := openStore(t)
-	r := &store.Runner{
-		ID: 1, Name: "test-runner", TokenHash: "hash1",
-		Tags: []string{"docker"}, Created: time.Now().Truncate(time.Millisecond),
-	}
-	if err := s.InsertRunner(r); err != nil {
+	r, token, err := s.CreateRunner("test-runner", []string{"docker"}, false)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.RunnerByToken(token); err != nil || got == nil || got.ID != r.ID {
+		t.Fatalf("RunnerByToken: %v %v", got, err)
+	}
+	if got, err := s.RunnerByToken("glrt-wrong"); err != nil || got != nil {
+		t.Fatalf("RunnerByToken with a wrong token: %v %v", got, err)
 	}
 	runners, err := s.Runners()
 	if err != nil || len(runners) != 1 {
@@ -116,6 +119,9 @@ func TestRunner_CRUD(t *testing.T) {
 	runners, _ = s.Runners()
 	if len(runners) != 0 {
 		t.Error("runner should be deleted")
+	}
+	if got, _ := s.RunnerByToken(token); got != nil {
+		t.Error("a deleted runner's token should not authenticate")
 	}
 }
 

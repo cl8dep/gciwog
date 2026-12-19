@@ -1,6 +1,10 @@
 package store
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"time"
 )
 
@@ -18,7 +22,30 @@ type Runner struct {
 	IP                          string
 }
 
-func (s *Store) InsertRunner(r *Runner) error { return s.db.Create(r).Error }
+// CreateRunner registers a runner and returns it with its token, which is not stored.
+func (s *Store) CreateRunner(name string, tags []string, runUntagged bool) (*Runner, string, error) {
+	b := make([]byte, 16)
+	rand.Read(b)
+	token := "glrt-" + hex.EncodeToString(b) // the prefix makes gitlab-runner register use the authentication token flow
+	r := &Runner{Name: name, TokenHash: hashToken(token), Tags: tags, RunUntagged: runUntagged, Created: time.Now()}
+	if err := s.db.Create(r).Error; err != nil {
+		return nil, "", err
+	}
+	return r, token, nil
+}
+
+// RunnerByToken returns the runner that authenticates with token, or nil.
+func (s *Store) RunnerByToken(token string) (*Runner, error) {
+	var r Runner
+	err := s.db.Where("token_hash = ?", hashToken(token)).First(&r).Error
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
 
 // UpdateRunnerContact saves what changes on each contact.
 func (s *Store) UpdateRunnerContact(r *Runner) error {
@@ -26,11 +53,20 @@ func (s *Store) UpdateRunnerContact(r *Runner) error {
 }
 
 func (s *Store) DeleteRunner(id int64) error {
-	return s.db.Delete(&Runner{}, id).Error
+	res := s.db.Delete(&Runner{}, id)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return res.Error
 }
 
 func (s *Store) Runners() ([]*Runner, error) {
 	var out []*Runner
 	err := s.db.Order("id").Find(&out).Error
 	return out, err
+}
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
 }

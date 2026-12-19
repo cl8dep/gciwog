@@ -1389,3 +1389,38 @@ func TestCorruptedSecretAtJobTime(t *testing.T) {
 		t.Error("an undecryptable secret must not be injected")
 	}
 }
+
+// gciwog runner create and delete write to the store from another process.
+func TestRunnersChangedByAnotherProcess(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "ci.db")
+	srv, ts := newServer(t, dbPath, &fakeForge{})
+	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
+		dbPath = dsn
+	}
+	other, err := store.Open(dbPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	rn, token, err := other.CreateRunner("cli", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := runner{t, ts.URL, token}
+	verify := func() int {
+		return r.do("POST", "/api/v4/runners/verify", "", []byte(`{"token":"`+token+`"}`), nil).StatusCode
+	}
+	if code := verify(); code != http.StatusOK {
+		t.Fatalf("a runner created by another process: %d", code)
+	}
+	if err := other.DeleteRunner(rn.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := verify(); code != http.StatusOK {
+		t.Fatalf("within the cache minute the runner still works: %d", code)
+	}
+	srv.ExpireRunnerCache()
+	if code := verify(); code != http.StatusForbidden {
+		t.Fatalf("a runner deleted by another process after the cache minute: %d", code)
+	}
+}
