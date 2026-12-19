@@ -28,7 +28,7 @@ func For(artifactType string) Parser {
 		return terraformParser{}
 	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
 		return performanceParser{artifactType}
-	case "container_scanning", "dependency_scanning":
+	case "container_scanning", "dependency_scanning", "secret_detection":
 		return vulnerabilityParser{name: artifactType}
 	case "cobertura", "jacoco":
 		return coverageParser{artifactType}
@@ -219,9 +219,10 @@ func (performanceParser) Parse(r io.Reader) (any, error) {
 	return subjects, nil
 }
 
-// --- Container and dependency scanning ---
+// --- Container, dependency scanning and secret detection ---
 
-// Both report types share GitLab's vulnerability schema; they differ in location.image and location.file.
+// These report types share GitLab's vulnerability schema; they differ in location.image, location.file and location.dependency.
+// Secret detection findings never keep description or raw_source_code_extract, which can hold the secret itself.
 type vulnerabilityParser struct{ name string }
 
 func (p vulnerabilityParser) Name() string { return p.name }
@@ -238,6 +239,8 @@ type Vulnerability struct {
 	Version     string       `json:"version,omitempty"`
 	Image       string       `json:"image,omitempty"`
 	File        string       `json:"file,omitempty"`
+	Line        int          `json:"line,omitempty"`
+	Commit      string       `json:"commit,omitempty"`
 	Description string       `json:"description,omitempty"`
 	Solution    string       `json:"solution,omitempty"`
 	Identifiers []Identifier `json:"identifiers,omitempty"`
@@ -256,7 +259,7 @@ type Link struct {
 	URL  string `json:"url"`
 }
 
-func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
+func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	r, err := decompress(r)
 	if err != nil {
 		return nil, err
@@ -269,8 +272,10 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		Identifiers []Identifier `json:"identifiers"`
 		Links       []Link       `json:"links"`
 		Location    struct {
-			Image      string `json:"image"`
-			File       string `json:"file"`
+			Image      string          `json:"image"`
+			File       string          `json:"file"`
+			StartLine  json.RawMessage `json:"start_line"`
+			Commit     json.RawMessage `json:"commit"`
 			Dependency struct {
 				Package struct {
 					Name string `json:"name"`
@@ -320,8 +325,21 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				continue
 			}
 			x := Vulnerability{
-				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File,
+				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File, Line: intOrZero(v.Location.StartLine), Commit: commitSha(v.Location.Commit),
 				Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+			}
+			secret := p.name == "secret_detection"
+			if secret {
+				// Anything but the name, severity and location may carry the secret.
+				x = Vulnerability{Severity: x.Severity, Name: x.Name, File: x.File, Line: x.Line, Commit: x.Commit}
+				for _, id := range v.Identifiers {
+					x.Identifiers = append(x.Identifiers, Identifier{Type: id.Type, Value: id.Value})
+				}
+				if x.Name == "" {
+					x.Name = "Secret"
+				}
+				buckets[k] = append(buckets[k], x)
+				continue
 			}
 			if x.Name == "" { // name is optional in the schema and trivy omits it
 				x.Name = truncate(firstLine(v.Description), 120)
@@ -362,6 +380,25 @@ func (vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	return res, err
 }
 
+// intOrZero and commitSha ignore values of the wrong type so one odd finding cannot fail the report.
+func intOrZero(raw json.RawMessage) int {
+	var n int
+	if json.Unmarshal(raw, &n) != nil {
+		return 0
+	}
+	return n
+}
+
+func commitSha(raw json.RawMessage) string {
+	var c struct {
+		Sha string `json:"sha"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return ""
+	}
+	return c.Sha
+}
+
 func firstLine(s string) string {
 	for _, l := range strings.Split(s, "\n") {
 		if l = strings.TrimSpace(l); l != "" {
@@ -384,7 +421,7 @@ func expectDelim(dec *json.Decoder, want json.Delim) error {
 		return err
 	}
 	if d, ok := t.(json.Delim); !ok || d != want {
-		return fmt.Errorf("unexpected JSON token %v, want %v", t, want)
+		return fmt.Errorf("unexpected JSON structure, want %v", want)
 	}
 	return nil
 }

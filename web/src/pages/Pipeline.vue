@@ -38,7 +38,7 @@ const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
 const rank = (sev: string) => { const i = severityRank.indexOf(sev.toLowerCase()); return i < 0 ? severityRank.length : i; };
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string; scanner: string })[]>([]);
-const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning' };
+const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning', secret_detection: 'Secret detection' };
 const selectedVuln = ref<(Vulnerability & { job?: string; scanner?: string }) | null>(null);
 const vulnDialog = ref<HTMLElement>();
 let vulnOpener: HTMLElement | null = null;
@@ -413,7 +413,7 @@ async function act(path: string) {
             </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
-              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code> or <code>artifacts:reports:dependency_scanning</code> to show results here.</p>
+              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code>, <code>artifacts:reports:dependency_scanning</code> or <code>artifacts:reports:secret_detection</code> to show results here.</p>
             </template>
           </div>
           <template v-else>
@@ -436,7 +436,7 @@ async function act(path: string) {
                 <td role="cell" data-label="Vulnerability"><div>{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
                 <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
-                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || v.file }}</div></td>
+                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || (v.file && v.line ? `${v.file}:${v.line}` : v.file) }}</div></td>
                 <td role="cell" data-label="Scanner"><div>{{ v.scanner }}</div></td>
               </tr>
             </tbody>
@@ -665,7 +665,11 @@ async function act(path: string) {
             </tr>
             <tr v-if="selectedVuln.file" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">File</td>
-              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.file }}</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.line ? `${selectedVuln.file}:${selectedVuln.line}` : selectedVuln.file }}</td>
+            </tr>
+            <tr v-if="selectedVuln.commit && /[^0]/.test(selectedVuln.commit)" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Commit</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.commit }}</td>
             </tr>
             <tr v-if="selectedVuln.description" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold gl-align-top">Description</td>
