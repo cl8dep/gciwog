@@ -126,7 +126,7 @@ useEvents('pipeline', (data) => {
           </div>
         </td>
         <td role="cell" class="!gl-border-none" data-label="Repository">
-          <RepoName :forge="p.forge" :repo="p.repo" />
+          <RepoName :forge="p.forge" :repo="p.repo" :url="p.repo_url" />
         </td>
         <td role="cell" class="!gl-border-none @max-md/panel:!gl-hidden" data-label="Created by">
           <div><div v-if="p.author" class="pipeline-triggerer gl-ml-3"><Avatar :author="p.author" :size="32" /></div></div>

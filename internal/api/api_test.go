@@ -470,3 +470,27 @@ func TestEnvironmentLifecycle(t *testing.T) {
 		t.Errorf("delete twice: got %d, want 404", resp.StatusCode)
 	}
 }
+
+// The repository column links to the repository on its forge, which needs the forge's URL.
+func TestRepoURL(t *testing.T) {
+	e := newEnvWith(t, nil, nil, map[string]string{"forgejo": "https://git.example/"})
+	e.add("acme/local", "main", false, "build: {script: [x]}\n")
+	p := &pipeline.Pipeline{ForgeName: "forgejo", Event: forge.Event{Repo: "acme/app", Ref: "main", Sha: "abc"}, Created: time.Now(), Ready: true, Source: "push"}
+	cfg, err := pipeline.ParseConfig([]byte("build: {script: [x]}\n"), &pipeline.Context{Vars: e.srv.Predefined(p)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Apply(cfg)
+	if err := e.srv.Add(p); err != nil {
+		t.Fatal(err)
+	}
+	var ps []api.Pipeline
+	e.do(nil, "GET", "/api/v1/pipelines", "", &ps)
+	urls := map[string]string{}
+	for _, p := range ps {
+		urls[p.Repo] = p.RepoURL
+	}
+	if urls["acme/app"] != "https://git.example/acme/app" || urls["acme/local"] != "" {
+		t.Errorf("repo URLs: %v", urls)
+	}
+}

@@ -9,7 +9,7 @@ export interface Stage { name: string; status: string; jobs?: Job[] }
 export interface Artifact { type: string; filename: string; size: number; expire_at?: string }
 export interface Pipeline {
   id: number; title: string; status: string; repo: string; ref: string; tag: boolean; sha: string
-  commit_url?: string; author?: Author; source: string; forge?: string; error?: string
+  commit_url?: string; repo_url?: string; author?: Author; source: string; forge?: string; error?: string
   created: string; finished?: string; duration: number; merge_request?: MergeRequest; job_count: number; stages: Stage[]
   fork?: string; approval?: 'waiting' | 'approved'
 }

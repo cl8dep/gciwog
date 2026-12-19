@@ -63,7 +63,7 @@ defineProps<{ rows: { job: Job; pipeline: Pipeline }[]; showRepo?: boolean }>();
             <div class="gl-mt-1 gl-truncate gl-text-sm gl-text-subtle"><span>Stage: {{ j.stage }}</span></div>
           </div>
         </td>
-        <td v-if="showRepo" role="cell" data-label="Repository"><RepoName :forge="p.forge" :repo="p.repo" /></td>
+        <td v-if="showRepo" role="cell" data-label="Repository"><RepoName :forge="p.forge" :repo="p.repo" :url="p.repo_url" /></td>
         <td role="cell" data-label="Image"><div class="gl-truncate gl-font-monospace gl-text-sm gl-text-subtle">{{ j.image }}</div></td>
       </tr>
     </tbody>

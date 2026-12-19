@@ -52,7 +52,7 @@ func (s *server) listPipelines(c *gin.Context) {
 	}
 	out := make([]Pipeline, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, toPipeline(p))
+		out = append(out, s.toPipeline(p))
 	}
 	list(c, out, total)
 }
@@ -86,7 +86,7 @@ func (s *server) getPipeline(c *gin.Context) {
 		respond(c, err)
 		return
 	}
-	out := PipelineDetail{Pipeline: toPipeline(p), Jobs: []Job{}, CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write)}
+	out := PipelineDetail{Pipeline: s.toPipeline(p), Jobs: []Job{}, CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write)}
 	for i, st := range p.Stages() {
 		for _, j := range st.Jobs {
 			out.Stages[i].Jobs = append(out.Stages[i].Jobs, toJob(j, down))

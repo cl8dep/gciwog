@@ -68,7 +68,7 @@ func (s *server) listJobs(c *gin.Context) {
 	}
 	out := make([]JobListItem, 0, len(js))
 	for _, j := range js {
-		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: toPipeline(j.Pipeline)})
+		out = append(out, JobListItem{Job: toJob(j, nil), Pipeline: s.toPipeline(j.Pipeline)})
 	}
 	list(c, out, total)
 }
@@ -99,7 +99,7 @@ func (s *server) getJob(c *gin.Context) {
 	}
 	out := JobDetail{
 		Job: toJob(j, down), ExitCode: j.ExitCode, Attempt: j.Attempt, Tags: orEmpty(j.Tags), Environment: j.Spec.Environment,
-		Artifacts: []Artifact{}, LogExpired: j.LogExpired, Pipeline: toPipeline(p), StageJobs: []Job{},
+		Artifacts: []Artifact{}, LogExpired: j.LogExpired, Pipeline: s.toPipeline(p), StageJobs: []Job{},
 		CanWrite: auth.From(c.Request).Can(p.Event.Repo, forge.Write),
 	}
 	if j.Started.IsZero() {

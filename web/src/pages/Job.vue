@@ -7,6 +7,7 @@ import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
 import NotFound from './NotFound.vue';
+import RepoName from '../components/RepoName.vue';
 import Sha from '../components/Sha.vue';
 import { active, ago, clock, fromNow, long, stamp, words } from '../format.ts';
 import { ansi, base64Bytes, flattenSteps, parseSteps } from '../log.ts';
@@ -555,6 +556,7 @@ const logState = computed(() => {
             <div class="gl-detail-layout-sidebar-item">
               <div class="gl-block">
                 <span class="gl-inline-flex gl-font-bold">Pipeline</span>&#32;<RouterLink :to="`/pipelines/${j.pipeline.id}`" class="gl-link link-commit">#{{ j.pipeline.id }}</RouterLink>&#32;<CiIcon :status="j.pipeline.status" :to="`/pipelines/${j.pipeline.id}`" text /> for <span class="ref-name gl-break-all">{{ j.pipeline.ref }}</span>
+                in <RepoName :forge="j.pipeline.forge" :repo="j.pipeline.repo" :url="j.pipeline.repo_url" />
               </div>
             </div>
             <div class="gl-detail-layout-sidebar-item gl-flex gl-flex-col gl-gap-3 gl-leading-normal builds-container">
