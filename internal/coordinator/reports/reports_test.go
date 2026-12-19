@@ -103,3 +103,14 @@ func TestTerraformParser(t *testing.T) {
 		t.Errorf("format_version: %v", m["format_version"])
 	}
 }
+
+func TestJUnitEmptySuiteHasNoNullCases(t *testing.T) {
+	data, err := For("junit").Parse(strings.NewReader(`<testsuites><testsuite name="pkg/none" time="0"/></testsuites>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(data)
+	if !strings.Contains(string(b), `"cases":[]`) {
+		t.Fatalf("want empty cases array, got %s", b)
+	}
+}
