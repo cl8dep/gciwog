@@ -192,7 +192,7 @@ func TestForkAPI(t *testing.T) {
 
 	a := auth.New(nil, st, nil, "http://ci") // local mode: admin
 	rt := gin.New()
-	api.Routes(rt, st, srv, a, nil)
+	api.Routes(rt, st, srv, a, nil, "dev")
 	do := func(method, path, body string) int {
 		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")

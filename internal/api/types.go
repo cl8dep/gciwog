@@ -14,6 +14,7 @@ type User struct {
 	Admin    bool   `json:"admin"`
 	Local    bool   `json:"local"`     // Local mode: nobody signs in
 	ReadOnly bool   `json:"read_only"` // Read-only mode: everyone is a guest who only reads
+	Version  string `json:"version"`   // Version of the running server
 }
 
 type Author struct {

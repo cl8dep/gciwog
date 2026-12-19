@@ -50,12 +50,13 @@ type Control interface {
 type server struct {
 	store     *store.Store
 	ctl       Control
+	version   string
 	forgeURLs map[string]string // forge name -> base URL (empty string for forges with no URL, e.g. GitHub)
 }
 
 // Routes mounts the API on rt, behind sign in.
-func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURLs map[string]string) {
-	s := &server{store: st, ctl: ctl, forgeURLs: forgeURLs}
+func Routes(rt gin.IRouter, st *store.Store, ctl Control, a *auth.Auth, forgeURLs map[string]string, version string) {
+	s := &server{store: st, ctl: ctl, forgeURLs: forgeURLs, version: version}
 	g := rt.Group("/api/v1", a.API)
 	g.GET("/swagger.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json", []byte(docs.SwaggerInfo.ReadDoc())) })
 	s.userRoutes(g)

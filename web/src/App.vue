@@ -130,6 +130,11 @@ watch(() => route.fullPath, () => (sidebarOpen.value = false));
             <a href="mailto:contact@araelespinosa.dev">contact@araelespinosa.dev</a>
             <a href="https://github.com/cl8dep/gciwog" target="_blank" rel="noopener">Source on GitHub</a>
             <a href="https://github.com/cl8dep/gciwog/wiki" target="_blank" rel="noopener">Documentation</a>
+            <span v-if="session?.version">
+              Version
+              <a v-if="/^v\d/.test(session.version)" :href="`https://github.com/cl8dep/gciwog/releases/tag/${session.version}`" target="_blank" rel="noopener">{{ session.version }}</a>
+              <template v-else>{{ session.version }}</template>
+            </span>
           </div>
         </nav>
       </div>
