@@ -198,6 +198,7 @@ func TestIDTokensNotDownstreamOfForks(t *testing.T) {
 	if err := srv.Approve(1); err != nil {
 		t.Fatal(err)
 	}
+	waitReady(t, srv, 2) // the trigger job makes the downstream pipeline in the background
 	j := r.take()
 	if j == nil || j.JobInfo.Name != "deploy" {
 		t.Fatalf("downstream job: %+v", j)
