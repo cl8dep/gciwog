@@ -1,6 +1,6 @@
 <!-- The layout mirrors GitLab's own pages (super sidebar, breadcrumbs, panels) so its stylesheets apply as is. -->
 <script setup lang="ts">
-import { computed, reactive, watch, watchEffect } from 'vue';
+import { computed, reactive, ref, watch, watchEffect } from 'vue';
 import { useRoute } from 'vue-router';
 import { get, session, type User } from './api.ts';
 import Avatar from './components/Avatar.vue';
@@ -45,6 +45,13 @@ function toggle(section: string) {
   folded[section] = !folded[section];
   localStorage.setItem(`nav-${section}`, folded[section] ? 'closed' : 'open');
 }
+
+// Below GitLab's xl breakpoint the sidebar is off-canvas and opens over the page, closing on navigation.
+const xl = window.matchMedia('(min-width: 1200px)');
+const wide = ref(xl.matches);
+xl.addEventListener('change', (e) => (wide.value = e.matches));
+const sidebarOpen = ref(false);
+watch(() => route.fullPath, () => (sidebarOpen.value = false));
 </script>
 
 <template>
@@ -52,6 +59,17 @@ function toggle(section: string) {
   <template v-else>
     <header class="super-topbar gl-grid gl-grid-cols-[1fr_1fr] gl-items-center gl-gap-x-5 sm:gl-grid-cols-[1fr_auto_1fr]">
       <div class="gl-flex gl-items-center gl-gap-3">
+        <button
+          v-if="!wide"
+          type="button"
+          class="btn gl-button btn-default-tertiary btn-md btn-icon"
+          :aria-label="sidebarOpen ? 'Close sidebar' : 'Open sidebar'"
+          :aria-expanded="sidebarOpen"
+          aria-controls="super-sidebar"
+          @click="sidebarOpen = !sidebarOpen"
+        >
+          <Icon name="sidebar" cls="s16 gl-fill-current gl-button-icon" />
+        </button>
         <RouterLink class="brand-logo gl-inline-flex gl-items-center gl-gap-3 gl-rounded-base gl-p-2 gl-font-bold gl-text-default !gl-no-underline" to="/">
           <img class="product-logo" src="/logo.svg" alt="" width="24" height="24" /><span>gciwog</span>
         </RouterLink>
@@ -64,7 +82,8 @@ function toggle(section: string) {
         <form method="post" action="/auth/logout"><button type="submit" class="btn gl-button btn-default btn-sm"><span class="gl-button-text">Sign out</span></button></form>
       </div>
     </header>
-    <div class="layout-page page-with-super-sidebar">
+    <div :class="['layout-page page-with-super-sidebar', { 'page-with-super-sidebar-collapsed': !wide && !sidebarOpen }]">
+      <div class="super-sidebar-overlay" @click="sidebarOpen = false"></div>
       <div class="super-sidebar-wrapper">
         <nav id="super-sidebar" class="super-sidebar" aria-label="Primary navigation">
           <div class="contextual-nav gl-flex gl-grow gl-flex-col gl-overflow-hidden gl-pt-2">
