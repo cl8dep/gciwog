@@ -257,3 +257,19 @@ func TestDependencyScanningParser(t *testing.T) {
 		t.Errorf("image = %v, want none", v["image"])
 	}
 }
+
+func TestVulnerabilityParserSkipsOtherKeysAndRejectsBadJSON(t *testing.T) {
+	input := `{"scan":{"a":[1,{"b":null}]},"vulnerabilities":[{"name":"x","severity":"Low"}],"dependency_files":[{"path":"a","dependencies":[{"package":{"name":"p"}}]}],"remediations":[]}`
+	data, err := For("dependency_scanning").Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(data.(map[string]any)["vulnerabilities"].([]any)); n != 1 {
+		t.Errorf("want 1 finding, got %d", n)
+	}
+	for _, bad := range []string{``, `[]`, `{"vulnerabilities":[{"name":`, `{"vulnerabilities":{}}`} {
+		if _, err := For("dependency_scanning").Parse(strings.NewReader(bad)); err == nil {
+			t.Errorf("%q should fail", bad)
+		}
+	}
+}
