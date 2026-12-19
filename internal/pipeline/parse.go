@@ -46,7 +46,7 @@ var (
 	// A trigger job runs a pipeline instead of a script; defaults do not apply to it.
 	triggerKeys = []string{"stage", "trigger", "variables", "rules", "only", "except", "when", "start_in", "allow_failure", "needs",
 		"inherit", "parallel", "environment", "interruptible"}
-	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "interruptible", "id_tokens"}
+	defaultKeys = []string{"image", "services", "cache", "before_script", "after_script", "artifacts", "tags", "timeout", "retry", "interruptible", "id_tokens"}
 )
 
 // unsupported lists the keys of a mapping that are not in allowed.
