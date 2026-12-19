@@ -12,7 +12,7 @@ import Sha from '../components/Sha.vue';
 import Tabs from '../components/Tabs.vue';
 import { TerraformPlanViewer } from '../components/TerraformPlan/index';
 import { bytes, kind, pct } from '../artifacts.ts';
-import { byLicense, mergeLicenses } from '../licenses.ts';
+import { byLicense, licenseLabel, mergeLicenses } from '../licenses.ts';
 import { active, ago, clock, fromNow, label, live, long, stamp, startsIn } from '../format.ts';
 import { useTicker } from '../now.ts';
 import RepoName from '../components/RepoName.vue';
@@ -68,7 +68,6 @@ const sboms = ref<{ job: string; jobId: number; report: LicenseReport }[]>([]);
 const licenses = computed(() => mergeLicenses(sboms.value));
 const licenseFilter = ref('');
 const licenseRows = computed(() => byLicense(licenses.value.components, licenseFilter.value));
-const licenseUrl = (u?: string) => (safeUrl(u) ? u : undefined);
 
 const coverageTypes = ['cobertura', 'jacoco'];
 const coverage = ref<{ job: string; jobId: number; report: CoverageReport }[]>([]);
@@ -428,7 +427,7 @@ async function act(path: string) {
             <Icon name="doc-text" cls="s48 gl-fill-current gl-mb-4 gl-opacity-50" />
             <template v-if="hasVulnReport">
               <p class="gl-font-bold gl-text-default gl-mb-2">The scanning reports list no findings</p>
-              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM; its CycloneDX SBOM is listed in the Licenses tab.</p>
+              <p class="gl-text-sm">Dependency Scanning v2 only lists findings when its vulnerability scan evaluated the SBOM<template v-if="sboms.length">; its CycloneDX SBOM is listed in the Licenses tab</template>.</p>
             </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
@@ -515,15 +514,16 @@ async function act(path: string) {
               <tbody role="rowgroup">
                 <tr v-for="r in licenses.summary" :key="r.license" role="row">
                   <td role="cell" data-label="License"><div>
-                    <button type="button" class="btn btn-link gl-p-0 gl-text-left" :aria-pressed="licenseFilter === r.license" :class="{ 'gl-font-bold': licenseFilter === r.license }" @click="licenseFilter = licenseFilter === r.license ? '' : r.license">{{ r.license }}</button>
+                    <button type="button" class="btn btn-link gl-p-0 gl-text-left" :aria-pressed="licenseFilter === r.license" :class="{ 'gl-font-bold': licenseFilter === r.license }" @click="licenseFilter = licenseFilter === r.license ? '' : r.license">{{ licenseLabel(r.license) }}</button>
                   </div></td>
                   <td role="cell" data-label="Components"><div>{{ r.count }}</div></td>
                 </tr>
               </tbody>
             </table>
-            <h2 class="gl-mt-5 gl-mb-3 gl-text-md gl-font-bold">Components<template v-if="licenseFilter"> with license {{ licenseFilter }}</template></h2>
+            <h2 class="gl-mt-5 gl-mb-3 gl-text-md gl-font-bold">Components<template v-if="licenseFilter"> with license {{ licenseLabel(licenseFilter) }}</template></h2>
             <p class="gl-mb-3 gl-text-subtle">
               Showing {{ licenseRows.length }} of {{ licenseFilter ? licenses.summary.find((r) => r.license === licenseFilter)?.count : licenses.total }}
+              <template v-if="licenses.truncated && licenseFilter"> components, the filter applies to the first {{ licenses.components.length }} listed</template>
               <button v-if="licenseFilter" type="button" class="btn btn-link gl-p-0 gl-ml-2" @click="licenseFilter = ''">Clear filter</button>
             </p>
             <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
@@ -538,9 +538,12 @@ async function act(path: string) {
                   <td role="cell" data-label="Name"><div class="gl-break-all" :title="c.purl">{{ c.name }}</div></td>
                   <td role="cell" data-label="Version"><div class="gl-break-all">{{ c.version }}</div></td>
                   <td role="cell" data-label="Licenses"><div class="gl-break-all">
-                    <a v-if="licenseUrl(c.license_url)" :href="licenseUrl(c.license_url)" target="_blank" rel="noopener noreferrer" class="gl-link">{{ c.licenses?.join(', ') }}</a>
-                    <template v-else-if="c.licenses?.length">{{ c.licenses.join(', ') }}</template>
-                    <span v-else class="gl-text-subtle">Unknown</span>
+                    <template v-for="(l, k) in c.licenses" :key="k">
+                      <template v-if="k">, </template>
+                      <a v-if="safeUrl(l.url)" :href="l.url" target="_blank" rel="noopener noreferrer" class="gl-link">{{ l.name }}</a>
+                      <template v-else>{{ l.name }}</template>
+                    </template>
+                    <span v-if="!c.licenses?.length" class="gl-text-subtle">Unknown</span>
                   </div></td>
                   <td role="cell" data-label="Job"><div><RouterLink :to="`/jobs/${c.jobId}`" class="gl-link">{{ c.job }}</RouterLink></div></td>
                 </tr>
