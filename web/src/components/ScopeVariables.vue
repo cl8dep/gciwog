@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { get, del, type ScopeVar, type ScopeSecret } from '../api.ts';
+import { confirmAction } from '../confirm.ts';
 import { forgeMeta } from '../forges.ts';
 import Alert from '../components/Alert.vue';
 import Empty from '../components/Empty.vue';
@@ -77,7 +78,7 @@ function openEdit(r: Row) {
 
 async function remove(r: Row) {
   const label = r.type === 'var' ? 'variable' : 'secret';
-  if (!confirm(`Delete this ${label}?`)) return;
+  if (!(await confirmAction({ title: `Delete ${label} ${r.data.key}?`, body: `Jobs that start from now on will not get it.`, primaryText: `Delete ${label}` }))) return;
   try {
     if (r.type === 'var') await del(`/vars/${r.data.id}`);
     else await del(`/secrets/${r.data.id}`);

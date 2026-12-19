@@ -54,6 +54,12 @@ func (s *Store) UpdateRunnerContact(r *Runner) error {
 	return s.db.Model(r).Select("Contacted", "Version", "Platform", "Executor", "IP").Updates(r).Error
 }
 
+// TouchRunner saves a contact that comes without the runner's details, from one of its jobs.
+func (s *Store) TouchRunner(id int64, at time.Time) error {
+	// Updates with a struct, not Update with a value, so the column's ms serializer applies.
+	return s.db.Model(&Runner{ID: id}).Select("Contacted").Updates(&Runner{Contacted: at}).Error
+}
+
 func (s *Store) DeleteRunner(id int64) error {
 	res := s.db.Delete(&Runner{}, id)
 	if res.Error == nil && res.RowsAffected == 0 {

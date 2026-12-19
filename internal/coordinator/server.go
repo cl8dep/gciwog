@@ -54,7 +54,7 @@ type Server struct {
 	lastPipelineID int64
 	lastJobID      int64
 	runnersMu      sync.Mutex
-	contactSaved   map[string]time.Time // by runner token: when its contact was last saved
+	contactSaved   map[int64]time.Time // by runner ID: when its contact was last saved
 
 	bcast logBroadcaster
 	bus   eventBus
@@ -174,7 +174,7 @@ func (b *logBroadcaster) close(jobID int64) {
 func New(o Options) (*Server, error) {
 	s := &Server{
 		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges,
-		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[string]time.Time{},
+		store: o.Store, jobs: map[int64]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
 	case errors.Is(err, store.ErrNoSecretKey):

@@ -224,7 +224,25 @@ func (s *Server) jobByToken(c *gin.Context) *pipeline.Job {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return nil
 	}
+	s.jobContact(j.RunnerID)
 	return j
+}
+
+// jobContact records a contact from the runner of a job sending its log or state: a runner with
+// all its slots busy stops polling for jobs, and must not show as offline while it works.
+func (s *Server) jobContact(runnerID int64) {
+	s.runnersMu.Lock()
+	defer s.runnersMu.Unlock()
+	now := time.Now()
+	if runnerID == 0 || now.Sub(s.contactSaved[runnerID]) <= contactEvery {
+		return
+	}
+	s.contactSaved[runnerID] = now
+	if err := s.store.TouchRunner(runnerID, now); err != nil {
+		slog.Info(fmt.Sprintf("runner %d: saving contact: %v", runnerID, err))
+		return
+	}
+	s.bus.publish("runner", runnerEvent{ID: runnerID, LastContact: now.UTC().Format(time.RFC3339)})
 }
 
 const (
@@ -263,11 +281,10 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 	s.runnersMu.Lock()
 	defer s.runnersMu.Unlock()
 	if rn == nil { // unknown, or deleted
-		delete(s.contactSaved, req.Token)
 		http.Error(w, "403 Forbidden", http.StatusForbidden)
 		return nil, nil
 	}
-	saved := s.contactSaved[req.Token] // zero after a restart, so the first contact is saved
+	saved := s.contactSaved[rn.ID] // zero after a restart, so the first contact is saved
 	// Save at most every 30 seconds: runners poll every few seconds, and the runners page reads
 	// the store and shows a runner online for a minute after its last contact.
 	persist := time.Since(saved) > contactEvery || rn.Version != req.Info.Version
@@ -278,7 +295,7 @@ func (s *Server) runner(w http.ResponseWriter, r *http.Request) (*store.Runner, 
 	}
 	rn.IP = clientIP(r)
 	if persist {
-		s.contactSaved[req.Token] = rn.Contacted
+		s.contactSaved[rn.ID] = rn.Contacted
 		if err := s.store.UpdateRunnerContact(rn); err != nil {
 			slog.Info(fmt.Sprintf("runner %d: saving contact: %v", rn.ID, err))
 		}
