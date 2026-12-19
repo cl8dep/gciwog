@@ -63,6 +63,30 @@ func TestJUnitParser(t *testing.T) {
 	}
 }
 
+func TestPerformanceParser(t *testing.T) {
+	in := `[{"subject":"/","metrics":[{"name":"Total Score","value":72,"desiredSize":"larger"},{"name":"Transfer Size (KB)","value":"779.9","desiredSize":"smaller"}]}]`
+	for _, typ := range []string{"browser_performance", "performance"} {
+		p := For(typ)
+		if p == nil || p.Name() != typ {
+			t.Fatalf("For(%q) = %v", typ, p)
+		}
+		data, err := p.Parse(strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(data)
+		if string(b) != in {
+			t.Errorf("%s: got %s", typ, b)
+		}
+		if _, err := p.Parse(strings.NewReader(`{"not":"a list"}`)); err == nil {
+			t.Error("an object instead of a list should fail")
+		}
+	}
+	if For("load_performance") != nil {
+		t.Error("load_performance is a different report")
+	}
+}
+
 func TestForUnknown(t *testing.T) {
 	if For("archive") != nil {
 		t.Error("archive should not have a parser")
@@ -73,7 +97,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform", "container_scanning"} {
+	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)

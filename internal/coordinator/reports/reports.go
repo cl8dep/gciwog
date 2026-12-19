@@ -26,6 +26,8 @@ func For(artifactType string) Parser {
 		return junitParser{}
 	case "terraform":
 		return terraformParser{}
+	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
+		return performanceParser{artifactType}
 	case "container_scanning":
 		return containerScanningParser{}
 	default:
@@ -181,6 +183,38 @@ func (terraformParser) Parse(r io.Reader) (any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// --- Browser performance ---
+
+// performanceParser keeps the type it was asked for: the artifact is stored on disk under that name.
+type performanceParser struct{ name string }
+
+func (p performanceParser) Name() string { return p.name }
+
+type PerformanceMetric struct {
+	Name  string `json:"name"`
+	Value any    `json:"value"` // a number, or a string such as "779.9" for the transfer size
+	// DesiredSize is "larger" or "smaller": which direction is better.
+	DesiredSize string `json:"desiredSize,omitempty"`
+}
+
+type PerformanceSubject struct {
+	Subject string              `json:"subject"`
+	Metrics []PerformanceMetric `json:"metrics"`
+}
+
+// Parse reads the report written by GitLab's sitespeed.io plugin: a list of subjects, each with named metrics.
+func (performanceParser) Parse(r io.Reader) (any, error) {
+	r, err := decompress(r)
+	if err != nil {
+		return nil, err
+	}
+	var subjects []PerformanceSubject
+	if err := json.NewDecoder(r).Decode(&subjects); err != nil {
+		return nil, err
+	}
+	return subjects, nil
 }
 
 // --- Container scanning ---
