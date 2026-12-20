@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -75,5 +76,34 @@ func TestStores(t *testing.T) {
 	}
 	if _, err := NewS3(S3Config{Endpoint: ts.URL, Bucket: "missing", AccessKey: "k", SecretKey: "s", PathStyle: true}); err == nil {
 		t.Error("a missing bucket should fail at startup")
+	}
+}
+
+func TestNewS3BucketCheck(t *testing.T) {
+	for _, tc := range []struct {
+		code   string
+		status int
+		ok     bool
+	}{
+		{"AccessDenied", 403, true},
+		{"SignatureDoesNotMatch", 403, false},
+		{"InvalidAccessKeyId", 403, false},
+		{"InvalidToken", 400, false},
+		{"ExpiredToken", 400, false},
+		{"RequestTimeTooSkewed", 403, false},
+		{"NoSuchBucket", 404, false},
+	} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>`+tc.code+`</Code><Message>m</Message></Error>`)
+		}))
+		_, err := NewS3(S3Config{Endpoint: ts.URL, Region: "us-east-1", Bucket: "bkt", AccessKey: "k", SecretKey: "topsecret", PathStyle: true})
+		ts.Close()
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok=%v", tc.code, err, tc.ok)
+		}
+		if err != nil && strings.Contains(err.Error(), "topsecret") {
+			t.Errorf("%s: error leaks the secret: %v", tc.code, err)
+		}
 	}
 }

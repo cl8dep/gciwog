@@ -7,14 +7,18 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gciwog/internal/artifacts"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/pipeline"
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3mem"
 )
 
 // lockWatch fails the test when a delete runs while the server's lock is held.
@@ -118,5 +122,44 @@ func TestArtifactBackends(t *testing.T) {
 				t.Error("archive should be deleted with the job's logs")
 			}
 		})
+	}
+}
+
+// A store whose credentials are rejected after startup must answer uploads with a clear 500, not hang or panic.
+func TestArtifactUploadWhenStorageRejects(t *testing.T) {
+	mem := s3mem.New()
+	mem.CreateBucket("test-bucket")
+	good := gofakes3.New(mem).Server()
+	var broken atomic.Bool
+	s3srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<?xml version="1.0"?><Error><Code>SignatureDoesNotMatch</Code><Message>no</Message></Error>`)
+			return
+		}
+		good.ServeHTTP(w, r)
+	}))
+	defer s3srv.Close()
+	store, err := artifacts.NewS3(artifacts.S3Config{Endpoint: s3srv.URL, Region: "us-east-1", Bucket: "test-bucket", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactStore = store
+	defer func() { artifactStore = nil }()
+	f := &fakeForge{config: "make:\n  script: [m]\n"}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	j := r.take()
+	broken.Store(true)
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "a.zip")
+	fw.Write([]byte("data"))
+	mw.Close()
+	resp := r.do("POST", "/api/v4/jobs/"+itoa(j.ID)+"/artifacts", j.Token, body.Bytes(), map[string]string{"Content-Type": mw.FormDataContentType()})
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("upload with rejected credentials: %d", resp.StatusCode)
 	}
 }

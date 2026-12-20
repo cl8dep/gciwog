@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"path"
 	"strconv"
@@ -69,14 +68,19 @@ func NewS3(cfg S3Config) (*S3, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	switch ok, err := c.BucketExists(ctx, cfg.Bucket); {
-	case minio.ToErrorResponse(err).StatusCode == http.StatusForbidden:
-		// A key limited to object operations cannot ask; the first real call reports a wrong bucket.
-		slog.Warn(fmt.Sprintf("s3 bucket %q check skipped: the key may not list the bucket", cfg.Bucket))
-	case err != nil:
-		return nil, fmt.Errorf("s3 bucket %q is not reachable: %w", cfg.Bucket, err)
-	case !ok:
-		return nil, fmt.Errorf("s3 bucket %q does not exist", cfg.Bucket)
+	// A listing, unlike HEAD, returns the S3 error code, which tells a bad key from a missing permission.
+	for o := range c.ListObjects(ctx, cfg.Bucket, minio.ListObjectsOptions{Prefix: strings.Trim(cfg.Prefix, "/"), MaxKeys: 1}) {
+		switch code := minio.ToErrorResponse(o.Err).Code; {
+		case o.Err == nil:
+		case code == "AccessDenied":
+			// Valid credentials limited to object operations; the first real call reports a wrong bucket.
+			slog.Warn(fmt.Sprintf("s3 bucket %q check skipped: the key may not list the bucket", cfg.Bucket))
+		case code == "NoSuchBucket":
+			return nil, fmt.Errorf("s3 bucket %q does not exist", cfg.Bucket)
+		default:
+			return nil, fmt.Errorf("s3 bucket %q is not reachable: %w", cfg.Bucket, o.Err)
+		}
+		break
 	}
 	return &S3{c: c, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/")}, nil
 }
