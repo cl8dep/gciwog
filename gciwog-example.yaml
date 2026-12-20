@@ -15,22 +15,21 @@ database: data/gciwog.db
 # Directory for uploaded job artifacts. Deleted after the job's expire_in (30 days by default).
 artifacts_dir: data/artifacts
 
-# Where artifacts live: "disk" (artifacts_dir, the default) or "s3" (any S3-compatible service).
-# Downloads stream through gciwog, so sign-in, read-only and JOB-TOKEN checks apply on both.
-# Existing disk artifacts are not migrated. Logs stay in the database.
+# Where artifacts are stored: "disk" (artifacts_dir above, the default) or "s3" (AWS S3, MinIO, R2
+# or any S3-compatible service). Logs always stay in the database.
 # Env: ARTIFACTS_BACKEND, ARTIFACTS_S3_ENDPOINT, ARTIFACTS_S3_BUCKET, ARTIFACTS_S3_PREFIX,
 # ARTIFACTS_S3_PATH_STYLE, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
-# gciwog refuses to start if the bucket cannot be reached.
+# gciwog refuses to start if the bucket does not exist or the credentials are rejected.
 # The key needs s3:PutObject, s3:GetObject and s3:DeleteObject on <prefix>/*, plus s3:ListBucket
-# (limited to the prefix) to delete a job's objects. Without ListBucket the startup bucket check is skipped.
+# (limited to the prefix) to delete a job's objects.
 #
-# MinIO:
+# MinIO or another self-hosted server:
 # artifacts:
 #   backend: s3
 #   s3:
 #     endpoint: http://minio.internal:9000
 #     bucket: gciwog-artifacts
-#     path_style: true
+#     path_style: true   # the bucket goes in the URL path (host/bucket/key); servers other than AWS usually need this
 #     access_key: minioadmin
 #     secret_key: minioadmin
 #
@@ -40,7 +39,7 @@ artifacts_dir: data/artifacts
 #   s3:
 #     region: eu-west-1
 #     bucket: my-gciwog-artifacts
-#     prefix: gciwog   # objects are <prefix>/<job id>/<type>
+#     prefix: gciwog   # optional folder in the bucket; objects are <prefix>/<job id>/<type>
 
 # 32-byte key, hex-encoded, that encrypts CI secrets. Generate with: openssl rand -hex 32
 # Env: SECRET_KEY. Leave empty, with secret_key_file too, to disable secrets.
