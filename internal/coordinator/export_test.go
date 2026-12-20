@@ -1,6 +1,10 @@
 package coordinator
 
-import "time"
+import (
+	"time"
+
+	"gciwog/internal/pipeline"
+)
 
 // AgeRunnerContacts makes the next request of every runner save its contact.
 func (s *Server) AgeRunnerContacts() {
@@ -19,3 +23,24 @@ func (s *Server) SetRunAt(id int64, at time.Time) {
 
 // CloseStore closes the server's store, to exercise storage errors.
 func (s *Server) CloseStore() error { return s.store.Close() }
+
+// SetMaxArtifactSize lowers the upload limit; the returned func restores it.
+func SetMaxArtifactSize(n int64) func() {
+	old := maxArtifactSize
+	maxArtifactSize = n
+	return func() { maxArtifactSize = old }
+}
+
+// ReadArtifactFile exposes include:artifact's reader.
+func (s *Server) ReadArtifactFile(p *pipeline.Pipeline, job, path string) ([]byte, error) {
+	return s.readArtifactFile(p, job, path)
+}
+
+// MuHeld tells whether the server's main lock is taken right now.
+func (s *Server) MuHeld() bool {
+	if s.mu.TryLock() {
+		s.mu.Unlock()
+		return false
+	}
+	return true
+}

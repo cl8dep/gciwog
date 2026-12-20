@@ -26,7 +26,7 @@ import (
 	"time"
 
 	"gciwog/internal/api"
-	artifacts_ "gciwog/internal/artifacts"
+	"gciwog/internal/artifacts"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
@@ -229,6 +229,21 @@ func newServer(t *testing.T, dbPath string, f *fakeForge) (*coordinator.Server, 
 	return newServerWithLogin(t, dbPath, f, nil, nil)
 }
 
+// artifactStore replaces the disk store of the next server when set.
+var artifactStore artifacts.Store
+
+// fakeS3 starts an in-process S3 server holding the bucket and returns its URL.
+func fakeS3(t *testing.T, bucket string) string {
+	t.Helper()
+	mem := s3mem.New()
+	if err := mem.CreateBucket(bucket); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(gofakes3.New(mem).Server())
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
 // wrapCanRead lets a test watch or replace the sign-in lookup of the next server.
 var wrapCanRead func(func(string, string, string) bool) func(string, string, string) bool
 
@@ -249,16 +264,13 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	}
 	a := auth.New(logins, st, admins, "http://ci")
 	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifactsDir, Forges: map[string]forge.Forge{"fake": f}, Store: st}
-	if os.Getenv("GCIWOG_TEST_ARTIFACTS") == "s3" { // run the suite against S3: a real endpoint if given, else an in-process fake
-		cfg := artifacts_.S3Config{Endpoint: os.Getenv("GCIWOG_TEST_S3_ENDPOINT"), Region: "us-east-1", Bucket: "test-bucket", Prefix: t.Name(), AccessKey: "minioadmin", SecretKey: "minioadmin", PathStyle: true}
+	opts.Artifacts = artifactStore
+	if os.Getenv("GCIWOG_TEST_ARTIFACTS") == "s3" { // run the whole suite against S3: a real endpoint if given, else the in-process fake
+		cfg := artifacts.S3Config{Endpoint: os.Getenv("GCIWOG_TEST_S3_ENDPOINT"), Region: "us-east-1", Bucket: "test-bucket", Prefix: t.Name(), AccessKey: "minioadmin", SecretKey: "minioadmin", PathStyle: true}
 		if cfg.Endpoint == "" {
-			mem := s3mem.New()
-			mem.CreateBucket(cfg.Bucket)
-			fake := httptest.NewServer(gofakes3.New(mem).Server())
-			t.Cleanup(fake.Close)
-			cfg.Endpoint = fake.URL
+			cfg.Endpoint = fakeS3(t, cfg.Bucket)
 		}
-		opts.Artifacts, err = artifacts_.NewS3(cfg)
+		opts.Artifacts, err = artifacts.NewS3(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}

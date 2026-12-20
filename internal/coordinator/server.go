@@ -261,24 +261,36 @@ func (s *Server) ExpireDeliveries(cutoff time.Time) error {
 // ExpireLogs deletes the logs and artifacts of jobs that finished before cutoff.
 func (s *Server) ExpireLogs(cutoff time.Time) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	ids, err := s.store.ExpireLogs(cutoff)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
+	var withFiles []*pipeline.Job
 	for _, id := range ids {
 		if j := s.jobs[id]; j != nil {
 			j.Trace, j.LogExpired = nil, true
 			if j.Artifacts != nil {
-				if err := s.artifacts.DeleteJob(id); err != nil {
-					slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", id, err))
-					continue
-				}
-				j.Artifacts = nil
-				s.save(j)
+				withFiles = append(withFiles, j)
 			}
 		}
 	}
+	s.mu.Unlock()
+	// Object storage may be remote, so its calls run without the lock.
+	var gone []*pipeline.Job
+	for _, j := range withFiles {
+		if err := s.artifacts.DeleteJob(j.ID); err != nil {
+			slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", j.ID, err))
+			continue
+		}
+		gone = append(gone, j)
+	}
+	s.mu.Lock()
+	for _, j := range gone {
+		j.Artifacts = nil
+		s.save(j)
+	}
+	s.mu.Unlock()
 	if len(ids) > 0 {
 		slog.Info(fmt.Sprintf("expired the logs of %d jobs finished before %s", len(ids), cutoff.Format(time.DateTime)))
 	}

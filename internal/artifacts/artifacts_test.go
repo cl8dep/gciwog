@@ -1,11 +1,11 @@
 package artifacts
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +14,7 @@ import (
 )
 
 func TestStores(t *testing.T) {
+	ctx := context.Background()
 	mem := s3mem.New()
 	if err := mem.CreateBucket("bkt"); err != nil {
 		t.Fatal(err)
@@ -26,19 +27,19 @@ func TestStores(t *testing.T) {
 	}
 	for name, st := range map[string]Store{"disk": Disk{Dir: t.TempDir()}, "s3": s3} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := st.Open(7, "archive"); !errors.Is(err, fs.ErrNotExist) {
+			if _, _, err := st.Open(ctx, 7, "archive"); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("Open missing = %v, want ErrNotExist", err)
 			}
-			if n, err := st.Put(7, "archive", strings.NewReader("hello")); err != nil || n != 5 {
+			if n, err := st.Put(ctx, 7, "archive", strings.NewReader("hello")); err != nil || n != 5 {
 				t.Fatalf("Put = %d, %v", n, err)
 			}
-			if _, err := st.Put(7, "junit", strings.NewReader("x")); err != nil {
+			if _, err := st.Put(ctx, 7, "junit", strings.NewReader("x")); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.Put(7, "archive", strings.NewReader("hello world")); err != nil {
+			if _, err := st.Put(ctx, 7, "archive", strings.NewReader("hello world")); err != nil {
 				t.Fatal(err)
 			}
-			r, size, err := st.Open(7, "archive")
+			r, size, err := st.Open(ctx, 7, "archive")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -46,11 +47,6 @@ func TestStores(t *testing.T) {
 			r.Close()
 			if string(b) != "hello world" || size != 11 {
 				t.Errorf("Open = %q, %d", b, size)
-			}
-			types, err := st.List(7)
-			slices.Sort(types)
-			if err != nil || !slices.Equal(types, []string{"archive", "junit"}) {
-				t.Errorf("List = %v, %v", types, err)
 			}
 			if err := st.Delete(7, "junit"); err != nil {
 				t.Fatal(err)
@@ -61,8 +57,8 @@ func TestStores(t *testing.T) {
 			if err := st.DeleteJob(7); err != nil {
 				t.Fatal(err)
 			}
-			if types, _ := st.List(7); len(types) != 0 {
-				t.Errorf("List after DeleteJob = %v", types)
+			if _, _, err := st.Open(ctx, 7, "archive"); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("Open after DeleteJob = %v", err)
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,10 +17,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	maxArtifactSize = 100 << 20           // GitLab's default limit
-	defaultExpiry   = 30 * 24 * time.Hour // GitLab's default expire_in
-)
+const defaultExpiry = 30 * 24 * time.Hour // GitLab's default expire_in
+
+var maxArtifactSize int64 = 100 << 20 // GitLab's default limit
 
 var artifactType = regexp.MustCompile(`^[a-z_]+$`)
 
@@ -77,11 +77,8 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Filename == "." || a.Filename == "/" {
 			a.Filename = a.Type
 		}
-		a.Size, err = s.artifacts.Put(j.ID, a.Type, io.LimitReader(part, maxArtifactSize+1)) // one object per type; the name is kept in the record
-		if err == nil && a.Size > maxArtifactSize {
-			s.artifacts.Delete(j.ID, a.Type)
-			err = &http.MaxBytesError{Limit: maxArtifactSize}
-		}
+		// The reader fails past the limit, which aborts the write and keeps any earlier object of this type.
+		a.Size, err = s.artifacts.Put(r.Context(), j.ID, a.Type, &limitedReader{r: part, left: maxArtifactSize}) // one object per type; the name is kept in the record
 		if err != nil {
 			if errors.As(err, new(*http.MaxBytesError)) {
 				http.Error(w, "413 Request Entity Too Large", http.StatusRequestEntityTooLarge)
@@ -107,7 +104,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 
 		if p := reports.For(a.Type); p != nil {
 			func() { // synchronous so the job's finished event never precedes its stored report
-				f, _, err := s.artifacts.Open(jobID, a.Type)
+				f, _, err := s.artifacts.Open(r.Context(), jobID, a.Type)
 				if err != nil {
 					slog.Info(fmt.Sprintf("job %d: open report %s: %v", jobID, a.Type, err))
 					return
@@ -168,7 +165,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, id int64,
 		http.NotFound(w, r)
 		return
 	}
-	f, size, err := s.artifacts.Open(id, typ)
+	f, size, err := s.artifacts.Open(r.Context(), id, typ)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -192,24 +189,50 @@ func (s *Server) ServeArtifact(w http.ResponseWriter, r *http.Request, id int64,
 	s.serveArtifact(w, r, id, typ)
 }
 
-// ExpireArtifacts deletes artifacts past their expire_in.
+// limitedReader fails with a MaxBytesError once more than left bytes are read.
+type limitedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	if l.left -= int64(n); l.left < 0 {
+		return n, &http.MaxBytesError{Limit: maxArtifactSize}
+	}
+	return n, err
+}
+
+// ExpireArtifacts deletes artifacts past their expire_in. Store calls run without the lock, as they may be remote.
 func (s *Server) ExpireArtifacts(now time.Time) {
+	type ref struct {
+		job *pipeline.Job
+		typ string
+	}
+	var due []ref
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, j := range s.jobs {
-		var kept []pipeline.Artifact
 		for _, a := range j.Artifacts {
-			if a.ExpireAt.IsZero() || a.ExpireAt.After(now) {
-				kept = append(kept, a)
-				continue
-			}
-			if err := s.artifacts.Delete(j.ID, a.Type); err != nil {
-				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", j.ID, a.Type, err))
-				kept = append(kept, a)
+			if !a.ExpireAt.IsZero() && !a.ExpireAt.After(now) {
+				due = append(due, ref{j, a.Type})
 			}
 		}
-		if len(kept) != len(j.Artifacts) {
-			j.Artifacts = kept
+	}
+	s.mu.Unlock()
+	deleted := map[*pipeline.Job][]string{}
+	for _, d := range due {
+		if err := s.artifacts.Delete(d.job.ID, d.typ); err != nil {
+			slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", d.job.ID, d.typ, err))
+			continue
+		}
+		deleted[d.job] = append(deleted[d.job], d.typ)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for j, types := range deleted {
+		n := len(j.Artifacts)
+		j.Artifacts = slices.DeleteFunc(j.Artifacts, func(a pipeline.Artifact) bool { return slices.Contains(types, a.Type) })
+		if len(j.Artifacts) != n {
 			s.save(j)
 		}
 	}

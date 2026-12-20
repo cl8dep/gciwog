@@ -21,6 +21,8 @@ artifacts_dir: data/artifacts
 # Env: ARTIFACTS_BACKEND, ARTIFACTS_S3_ENDPOINT, ARTIFACTS_S3_BUCKET, ARTIFACTS_S3_PREFIX,
 # ARTIFACTS_S3_PATH_STYLE, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
 # gciwog refuses to start if the bucket cannot be reached.
+# The key needs s3:PutObject, s3:GetObject and s3:DeleteObject on <prefix>/*, plus s3:ListBucket
+# (limited to the prefix) to delete a job's objects. Without ListBucket the startup bucket check is skipped.
 #
 # MinIO:
 # artifacts:

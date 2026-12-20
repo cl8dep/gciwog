@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"path"
 	"strconv"
@@ -67,11 +69,13 @@ func NewS3(cfg S3Config) (*S3, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ok, err := c.BucketExists(ctx, cfg.Bucket)
-	if err != nil {
+	switch ok, err := c.BucketExists(ctx, cfg.Bucket); {
+	case minio.ToErrorResponse(err).StatusCode == http.StatusForbidden:
+		// A key limited to object operations cannot ask; the first real call reports a wrong bucket.
+		slog.Warn(fmt.Sprintf("s3 bucket %q check skipped: the key may not list the bucket", cfg.Bucket))
+	case err != nil:
 		return nil, fmt.Errorf("s3 bucket %q is not reachable: %w", cfg.Bucket, err)
-	}
-	if !ok {
+	case !ok:
 		return nil, fmt.Errorf("s3 bucket %q does not exist", cfg.Bucket)
 	}
 	return &S3{c: c, bucket: cfg.Bucket, prefix: strings.Trim(cfg.Prefix, "/")}, nil
@@ -83,14 +87,17 @@ func (s *S3) jobPrefix(job int64) string {
 
 func (s *S3) key(job int64, typ string) string { return s.jobPrefix(job) + typ }
 
-func (s *S3) Put(job int64, typ string, r io.Reader) (int64, error) {
+// metaTimeout bounds the calls that move no object data.
+const metaTimeout = 30 * time.Second
+
+func (s *S3) Put(ctx context.Context, job int64, typ string, r io.Reader) (int64, error) {
 	// Unknown length: minio-go streams multipart parts of PartSize bytes.
-	info, err := s.c.PutObject(context.Background(), s.bucket, s.key(job, typ), r, -1, minio.PutObjectOptions{PartSize: 16 << 20})
+	info, err := s.c.PutObject(ctx, s.bucket, s.key(job, typ), r, -1, minio.PutObjectOptions{PartSize: 16 << 20})
 	return info.Size, err
 }
 
-func (s *S3) Open(job int64, typ string) (io.ReadCloser, int64, error) {
-	o, err := s.c.GetObject(context.Background(), s.bucket, s.key(job, typ), minio.GetObjectOptions{})
+func (s *S3) Open(ctx context.Context, job int64, typ string) (io.ReadCloser, int64, error) {
+	o, err := s.c.GetObject(ctx, s.bucket, s.key(job, typ), minio.GetObjectOptions{})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -105,9 +112,11 @@ func (s *S3) Open(job int64, typ string) (io.ReadCloser, int64, error) {
 	return o, st.Size, nil // *minio.Object is an io.ReadSeeker, so ranges work
 }
 
-func (s *S3) List(job int64) ([]string, error) {
+func (s *S3) list(job int64) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
+	defer cancel()
 	var types []string
-	for o := range s.c.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{Prefix: s.jobPrefix(job)}) {
+	for o := range s.c.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: s.jobPrefix(job)}) {
 		if o.Err != nil {
 			return nil, o.Err
 		}
@@ -117,11 +126,13 @@ func (s *S3) List(job int64) ([]string, error) {
 }
 
 func (s *S3) Delete(job int64, typ string) error {
-	return s.c.RemoveObject(context.Background(), s.bucket, s.key(job, typ), minio.RemoveObjectOptions{})
+	ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
+	defer cancel()
+	return s.c.RemoveObject(ctx, s.bucket, s.key(job, typ), minio.RemoveObjectOptions{})
 }
 
 func (s *S3) DeleteJob(job int64) error {
-	types, err := s.List(job)
+	types, err := s.list(job)
 	if err != nil {
 		return err
 	}

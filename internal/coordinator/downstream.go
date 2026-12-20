@@ -2,6 +2,7 @@ package coordinator
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -343,13 +344,16 @@ func (s *Server) readArtifactFile(p *pipeline.Pipeline, job, path string) ([]byt
 	if !ok {
 		return nil, fmt.Errorf("job %s has no artifacts", job)
 	}
-	f0, size, err := s.artifacts.Open(id, "archive")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	f0, size, err := s.artifacts.Open(ctx, id, "archive")
 	if err != nil {
 		return nil, err
 	}
 	defer f0.Close()
-	ra, ok := f0.(io.ReaderAt)
-	if !ok { // zip needs random access; spool remote objects to a temp file
+	// zip needs random access; spool anything that is not a local file, so a remote object is fetched once.
+	ra, ok := f0.(*os.File)
+	if !ok {
 		tmp, err := os.CreateTemp("", "gciwog-archive-*")
 		if err != nil {
 			return nil, err
