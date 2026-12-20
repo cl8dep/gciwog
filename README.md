@@ -34,6 +34,8 @@ gciwog keeps the part of GitLab you wanted, the CI, and drops the rest. Your `.g
 
 See [Why gciwog exists](https://github.com/cl8dep/gciwog/wiki/Why-gciwog) in the wiki for the full story.
 
+<p align="center"><img src="docs/images/meme.jpg" alt="Meme: have you checked gciwog? Why should I? It has features GitHub Actions don't have" width="420"></p>
+
 ## What it is
 
 A single Go binary that:
