@@ -91,12 +91,18 @@ func (s *S3) key(job int64, typ string) string { return s.jobPrefix(job) + typ }
 const metaTimeout = 30 * time.Second
 
 func (s *S3) Put(ctx context.Context, job int64, typ string, r io.Reader) (int64, error) {
+	if err := checkType(typ); err != nil {
+		return 0, err
+	}
 	// Unknown length: minio-go streams multipart parts of PartSize bytes.
 	info, err := s.c.PutObject(ctx, s.bucket, s.key(job, typ), r, -1, minio.PutObjectOptions{PartSize: 16 << 20})
 	return info.Size, err
 }
 
 func (s *S3) Open(ctx context.Context, job int64, typ string) (io.ReadCloser, int64, error) {
+	if err := checkType(typ); err != nil {
+		return nil, 0, err
+	}
 	o, err := s.c.GetObject(ctx, s.bucket, s.key(job, typ), minio.GetObjectOptions{})
 	if err != nil {
 		return nil, 0, err
@@ -126,6 +132,9 @@ func (s *S3) list(job int64) ([]string, error) {
 }
 
 func (s *S3) Delete(job int64, typ string) error {
+	if err := checkType(typ); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), metaTimeout)
 	defer cancel()
 	return s.c.RemoveObject(ctx, s.bucket, s.key(job, typ), minio.RemoveObjectOptions{})

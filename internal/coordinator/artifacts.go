@@ -7,11 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
+	"gciwog/internal/artifacts"
 	"gciwog/internal/coordinator/reports"
 	"gciwog/internal/pipeline"
 	"github.com/gin-gonic/gin"
@@ -20,8 +20,6 @@ import (
 const defaultExpiry = 30 * 24 * time.Hour // GitLab's default expire_in
 
 var maxArtifactSize int64 = 100 << 20 // GitLab's default limit
-
-var artifactType = regexp.MustCompile(`^[a-z_]+$`)
 
 func (s *Server) artifactsAPI(rt gin.IRouter) {
 	// gitlab-runner uploads the archive and each report as multipart/form-data with a "file" part.
@@ -42,7 +40,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Type == "" {
 			a.Type, a.Format = "archive", "zip"
 		}
-		if !artifactType.MatchString(a.Type) {
+		if !artifacts.TypePattern.MatchString(a.Type) {
 			http.Error(w, "bad artifact_type", http.StatusBadRequest)
 			return
 		}
@@ -182,7 +180,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, id int64,
 
 // ServeArtifact is serveArtifact for the UI, which checks the type itself.
 func (s *Server) ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string) {
-	if !artifactType.MatchString(typ) {
+	if !artifacts.TypePattern.MatchString(typ) {
 		http.NotFound(w, r)
 		return
 	}

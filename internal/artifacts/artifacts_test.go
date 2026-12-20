@@ -27,6 +27,17 @@ func TestStores(t *testing.T) {
 	}
 	for name, st := range map[string]Store{"disk": Disk{Dir: t.TempDir()}, "s3": s3} {
 		t.Run(name, func(t *testing.T) {
+			for _, bad := range []string{"../x", "a/b", "", "/etc/passwd", ".", ".."} {
+				if _, err := st.Put(ctx, 7, bad, strings.NewReader("x")); err == nil {
+					t.Errorf("Put accepted %q", bad)
+				}
+				if _, _, err := st.Open(ctx, 7, bad); err == nil || errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("Open(%q) = %v, want a type error", bad, err)
+				}
+				if err := st.Delete(7, bad); err == nil {
+					t.Errorf("Delete accepted %q", bad)
+				}
+			}
 			if _, _, err := st.Open(ctx, 7, "archive"); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("Open missing = %v, want ErrNotExist", err)
 			}
