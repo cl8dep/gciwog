@@ -13,14 +13,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"gciwog/internal/artifacts"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -32,7 +30,8 @@ const ConfigPath = ".gitlab-ci.yml"
 
 type Options struct {
 	PublicURL    string
-	ArtifactsDir string                 // where uploaded artifacts are kept
+	ArtifactsDir string                 // disk location of artifacts, used when Artifacts is nil
+	Artifacts    artifacts.Store        // where uploaded artifacts are kept; nil means disk under ArtifactsDir
 	Forges       map[string]forge.Forge // name used in /hooks/{name} -> implementation
 	Store        *store.Store
 	// CanRead tells whether a signed-in person can read a repository, for needs:project. Nil when nobody signs in.
@@ -40,13 +39,13 @@ type Options struct {
 }
 
 type Server struct {
-	publicURL    string
-	signer       *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
-	kid          string
-	artifactsDir string
-	forges       map[string]forge.Forge
-	canRead      func(forge, login, repo string) bool
-	store        *store.Store
+	publicURL string
+	signer    *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
+	kid       string
+	artifacts artifacts.Store
+	forges    map[string]forge.Forge
+	canRead   func(forge, login, repo string) bool
+	store     *store.Store
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;
 	// bounded by log retention; page from the store when memory pressure demands it.
@@ -179,8 +178,11 @@ func (b *logBroadcaster) close(jobID int64) {
 
 // New creates a coordinator and loads the pipelines saved in the store.
 func New(o Options) (*Server, error) {
+	if o.Artifacts == nil {
+		o.Artifacts = artifacts.Disk{Dir: o.ArtifactsDir}
+	}
 	s := &Server{
-		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges, canRead: o.CanRead,
+		publicURL: o.PublicURL, artifacts: o.Artifacts, forges: o.Forges, canRead: o.CanRead,
 		store: o.Store, jobs: map[int64]*pipeline.Job{}, tokens: map[string]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
@@ -268,7 +270,7 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 		if j := s.jobs[id]; j != nil {
 			j.Trace, j.LogExpired = nil, true
 			if j.Artifacts != nil {
-				if err := os.RemoveAll(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10))); err != nil {
+				if err := s.artifacts.DeleteJob(id); err != nil {
 					slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", id, err))
 					continue
 				}

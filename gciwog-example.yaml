@@ -15,6 +15,31 @@ database: data/gciwog.db
 # Directory for uploaded job artifacts. Deleted after the job's expire_in (30 days by default).
 artifacts_dir: data/artifacts
 
+# Where artifacts live: "disk" (artifacts_dir, the default) or "s3" (any S3-compatible service).
+# Downloads stream through gciwog, so sign-in, read-only and JOB-TOKEN checks apply on both.
+# Existing disk artifacts are not migrated. Logs stay in the database.
+# Env: ARTIFACTS_BACKEND, ARTIFACTS_S3_ENDPOINT, ARTIFACTS_S3_BUCKET, ARTIFACTS_S3_PREFIX,
+# ARTIFACTS_S3_PATH_STYLE, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
+# gciwog refuses to start if the bucket cannot be reached.
+#
+# MinIO:
+# artifacts:
+#   backend: s3
+#   s3:
+#     endpoint: http://minio.internal:9000
+#     bucket: gciwog-artifacts
+#     path_style: true
+#     access_key: minioadmin
+#     secret_key: minioadmin
+#
+# AWS S3 (credentials from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY when left out):
+# artifacts:
+#   backend: s3
+#   s3:
+#     region: eu-west-1
+#     bucket: my-gciwog-artifacts
+#     prefix: gciwog   # objects are <prefix>/<job id>/<type>
+
 # 32-byte key, hex-encoded, that encrypts CI secrets. Generate with: openssl rand -hex 32
 # Env: SECRET_KEY. Leave empty, with secret_key_file too, to disable secrets.
 # gciwog refuses to start if the key is malformed or cannot decrypt stored secrets.

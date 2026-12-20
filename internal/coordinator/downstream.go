@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -343,11 +343,28 @@ func (s *Server) readArtifactFile(p *pipeline.Pipeline, job, path string) ([]byt
 	if !ok {
 		return nil, fmt.Errorf("job %s has no artifacts", job)
 	}
-	zr, err := zip.OpenReader(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10), "archive"))
+	f0, size, err := s.artifacts.Open(id, "archive")
 	if err != nil {
 		return nil, err
 	}
-	defer zr.Close()
+	defer f0.Close()
+	ra, ok := f0.(io.ReaderAt)
+	if !ok { // zip needs random access; spool remote objects to a temp file
+		tmp, err := os.CreateTemp("", "gciwog-archive-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
+		if size, err = io.Copy(tmp, f0); err != nil {
+			return nil, err
+		}
+		ra = tmp
+	}
+	zr, err := zip.NewReader(ra, size)
+	if err != nil {
+		return nil, err
+	}
 	f, err := zr.Open(strings.TrimPrefix(path, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("%s is not in the artifacts of %s", path, job)

@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"io"
 	"maps"
 	"mime/multipart"
@@ -24,6 +26,7 @@ import (
 	"time"
 
 	"gciwog/internal/api"
+	artifacts_ "gciwog/internal/artifacts"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
@@ -232,7 +235,7 @@ var wrapCanRead func(func(string, string, string) bool) func(string, string, str
 // newServerWithLogin is newServer with people signing in through login; nil means local mode.
 func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.Login, admins []string) (*coordinator.Server, *httptest.Server) { //nolint:unparam
 	t.Helper()
-	artifacts := filepath.Join(filepath.Dir(dbPath), "artifacts")
+	artifactsDir := filepath.Join(filepath.Dir(dbPath), "artifacts")
 	if dsn := os.Getenv("GCIWOG_TEST_DATABASE"); dsn != "" {
 		dbPath = dsn // a postgres URL; the caller empties it between tests
 	}
@@ -245,7 +248,21 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 		logins = map[string]forge.Login{"fake": login}
 	}
 	a := auth.New(logins, st, admins, "http://ci")
-	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifacts, Forges: map[string]forge.Forge{"fake": f}, Store: st}
+	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifactsDir, Forges: map[string]forge.Forge{"fake": f}, Store: st}
+	if os.Getenv("GCIWOG_TEST_ARTIFACTS") == "s3" { // run the suite against S3: a real endpoint if given, else an in-process fake
+		cfg := artifacts_.S3Config{Endpoint: os.Getenv("GCIWOG_TEST_S3_ENDPOINT"), Region: "us-east-1", Bucket: "test-bucket", Prefix: t.Name(), AccessKey: "minioadmin", SecretKey: "minioadmin", PathStyle: true}
+		if cfg.Endpoint == "" {
+			mem := s3mem.New()
+			mem.CreateBucket(cfg.Bucket)
+			fake := httptest.NewServer(gofakes3.New(mem).Server())
+			t.Cleanup(fake.Close)
+			cfg.Endpoint = fake.URL
+		}
+		opts.Artifacts, err = artifacts_.NewS3(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if a.Enabled() {
 		opts.CanRead = a.CanRead
 		if wrapCanRead != nil {

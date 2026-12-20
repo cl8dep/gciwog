@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -78,26 +77,12 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Filename == "." || a.Filename == "/" {
 			a.Filename = a.Type
 		}
-		dir := filepath.Join(s.artifactsDir, strconv.FormatInt(j.ID, 10))
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			http.Error(w, "storage error", http.StatusInternalServerError)
-			return
-		}
-		tmp, err := os.CreateTemp(dir, ".upload-*")
-		if err != nil {
-			http.Error(w, "storage error", http.StatusInternalServerError)
-			return
-		}
-		a.Size, err = io.Copy(tmp, io.LimitReader(part, maxArtifactSize+1))
-		tmp.Close()
+		a.Size, err = s.artifacts.Put(j.ID, a.Type, io.LimitReader(part, maxArtifactSize+1)) // one object per type; the name is kept in the record
 		if err == nil && a.Size > maxArtifactSize {
+			s.artifacts.Delete(j.ID, a.Type)
 			err = &http.MaxBytesError{Limit: maxArtifactSize}
 		}
-		if err == nil {
-			err = os.Rename(tmp.Name(), filepath.Join(dir, a.Type)) // one file per type; the name is kept in the record
-		}
 		if err != nil {
-			os.Remove(tmp.Name())
 			if errors.As(err, new(*http.MaxBytesError)) {
 				http.Error(w, "413 Request Entity Too Large", http.StatusRequestEntityTooLarge)
 				return
@@ -122,7 +107,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 
 		if p := reports.For(a.Type); p != nil {
 			func() { // synchronous so the job's finished event never precedes its stored report
-				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), p.Name()))
+				f, _, err := s.artifacts.Open(jobID, a.Type)
 				if err != nil {
 					slog.Info(fmt.Sprintf("job %d: open report %s: %v", jobID, a.Type, err))
 					return
@@ -183,14 +168,19 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, id int64,
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10), typ))
+	f, size, err := s.artifacts.Open(id, typ)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
 	w.Header().Set("Content-Disposition", `attachment; filename="`+a.Filename+`"`)
-	http.ServeContent(w, r, a.Filename, time.Time{}, f)
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, a.Filename, time.Time{}, rs)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	io.Copy(w, f)
 }
 
 // ServeArtifact is serveArtifact for the UI, which checks the type itself.
@@ -213,7 +203,7 @@ func (s *Server) ExpireArtifacts(now time.Time) {
 				kept = append(kept, a)
 				continue
 			}
-			if err := os.Remove(filepath.Join(s.artifactsDir, strconv.FormatInt(j.ID, 10), a.Type)); err != nil && !os.IsNotExist(err) {
+			if err := s.artifacts.Delete(j.ID, a.Type); err != nil {
 				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", j.ID, a.Type, err))
 				kept = append(kept, a)
 			}

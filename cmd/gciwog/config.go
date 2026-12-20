@@ -27,7 +27,19 @@ type config struct {
 	SecretKey string `yaml:"secret_key"` // hex-encoded 32-byte key for encrypting CI secrets
 	// SecretKeyFile holds the same key in a file, so it can live outside this config.
 	SecretKeyFile string `yaml:"secret_key_file"`
-	Logging       struct {
+	Artifacts     struct {
+		Backend string `yaml:"backend"` // disk (artifacts_dir) or s3; default: disk
+		S3      struct {
+			Endpoint  string `yaml:"endpoint"`
+			Region    string `yaml:"region"`
+			Bucket    string `yaml:"bucket"`
+			Prefix    string `yaml:"prefix"`
+			AccessKey string `yaml:"access_key"`
+			SecretKey string `yaml:"secret_key"`
+			PathStyle bool   `yaml:"path_style"`
+		} `yaml:"s3"`
+	} `yaml:"artifacts"`
+	Logging struct {
 		Level string `yaml:"level"` // debug, info, warn, error; default: info
 	} `yaml:"logging"`
 	Retention struct {
@@ -104,6 +116,9 @@ func loadConfig(path string, explicit bool) (config, error) {
 	}
 	if c.ArtifactsDir == "" {
 		return c, fmt.Errorf("%s: artifacts_dir must not be empty", path)
+	}
+	if b := c.Artifacts.Backend; b != "" && b != "disk" && b != "s3" {
+		return c, fmt.Errorf("%s: artifacts.backend must be disk or s3, not %q", path, b)
 	}
 	if c.Retention.RunnerLogDays < 0 {
 		return c, fmt.Errorf("%s: retention.runner_log_days must be 0 (keep forever) or more", path)
