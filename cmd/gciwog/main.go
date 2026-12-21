@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gciwog/internal/api"
+	"gciwog/internal/artifacts"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
 	"gciwog/internal/forge"
@@ -193,6 +194,10 @@ func main() {
 	}
 	go a.ExpireSessions()
 	opts := coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st}
+	opts.Artifacts, err = artifacts.New(first(cfg.Artifacts.Backend, "ARTIFACTS_BACKEND"), cfg.ArtifactsDir, cfg.Artifacts.Blocks)
+	if err != nil {
+		log.Fatal(err)
+	}
 	if a.Enabled() {
 		opts.CanRead = a.CanRead
 	}

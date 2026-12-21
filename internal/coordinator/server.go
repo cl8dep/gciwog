@@ -13,14 +13,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"gciwog/internal/artifacts"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -32,7 +30,8 @@ const ConfigPath = ".gitlab-ci.yml"
 
 type Options struct {
 	PublicURL    string
-	ArtifactsDir string                 // where uploaded artifacts are kept
+	ArtifactsDir string                 // disk location of artifacts, used when Artifacts is nil
+	Artifacts    artifacts.Store        // where uploaded artifacts are kept; nil means disk under ArtifactsDir
 	Forges       map[string]forge.Forge // name used in /hooks/{name} -> implementation
 	Store        *store.Store
 	// CanRead tells whether a signed-in person can read a repository, for needs:project. Nil when nobody signs in.
@@ -40,13 +39,14 @@ type Options struct {
 }
 
 type Server struct {
-	publicURL    string
-	signer       *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
-	kid          string
-	artifactsDir string
-	forges       map[string]forge.Forge
-	canRead      func(forge, login, repo string) bool
-	store        *store.Store
+	publicURL string
+	signer    *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
+	kid       string
+	artifacts artifacts.Store
+	jobLocks  sync.Map // job id -> *sync.Mutex, serializes uploads with expiry of one job
+	forges    map[string]forge.Forge
+	canRead   func(forge, login, repo string) bool
+	store     *store.Store
 
 	// shortcut: everything, logs included, is kept in memory as well as in the store;
 	// bounded by log retention; page from the store when memory pressure demands it.
@@ -179,8 +179,11 @@ func (b *logBroadcaster) close(jobID int64) {
 
 // New creates a coordinator and loads the pipelines saved in the store.
 func New(o Options) (*Server, error) {
+	if o.Artifacts == nil {
+		o.Artifacts = artifacts.Disk{Dir: o.ArtifactsDir}
+	}
 	s := &Server{
-		publicURL: o.PublicURL, artifactsDir: o.ArtifactsDir, forges: o.Forges, canRead: o.CanRead,
+		publicURL: o.PublicURL, artifacts: o.Artifacts, forges: o.Forges, canRead: o.CanRead,
 		store: o.Store, jobs: map[int64]*pipeline.Job{}, tokens: map[string]*pipeline.Job{}, pipelinesMap: map[int64]*pipeline.Pipeline{}, contactSaved: map[int64]time.Time{},
 	}
 	switch key, err := o.Store.SigningKey(); {
@@ -259,24 +262,42 @@ func (s *Server) ExpireDeliveries(cutoff time.Time) error {
 // ExpireLogs deletes the logs and artifacts of jobs that finished before cutoff.
 func (s *Server) ExpireLogs(cutoff time.Time) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	ids, err := s.store.ExpireLogs(cutoff)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	for _, id := range ids {
 		if j := s.jobs[id]; j != nil {
 			j.Trace, j.LogExpired = nil, true
-			if j.Artifacts != nil {
-				if err := os.RemoveAll(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10))); err != nil {
-					slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", id, err))
-					continue
-				}
-				j.Artifacts = nil
-				s.save(j)
-			}
 		}
 	}
+	// Every expired job that still lists artifacts, so a delete that failed before is retried by the next sweep.
+	var withFiles []*pipeline.Job
+	for _, j := range s.jobs {
+		if j.LogExpired && len(j.Artifacts) > 0 {
+			withFiles = append(withFiles, j)
+		}
+	}
+	s.mu.Unlock()
+	// Object storage may be remote, so its calls run without the lock.
+	var gone []*pipeline.Job
+	for _, j := range withFiles {
+		unlock := s.lockJobArtifacts(j.ID)
+		err := s.artifacts.DeleteJob(j.ID)
+		unlock()
+		if err != nil {
+			slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", j.ID, err))
+			continue
+		}
+		gone = append(gone, j)
+	}
+	s.mu.Lock()
+	for _, j := range gone {
+		j.Artifacts = nil
+		s.save(j)
+	}
+	s.mu.Unlock()
 	if len(ids) > 0 {
 		slog.Info(fmt.Sprintf("expired the logs of %d jobs finished before %s", len(ids), cutoff.Format(time.DateTime)))
 	}

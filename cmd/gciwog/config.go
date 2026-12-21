@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
+	"gciwog/internal/artifacts"
 	"gopkg.in/yaml.v3"
 )
 
@@ -27,7 +30,12 @@ type config struct {
 	SecretKey string `yaml:"secret_key"` // hex-encoded 32-byte key for encrypting CI secrets
 	// SecretKeyFile holds the same key in a file, so it can live outside this config.
 	SecretKeyFile string `yaml:"secret_key_file"`
-	Logging       struct {
+	Artifacts     struct {
+		Backend string `yaml:"backend"` // a registered engine id; default: disk
+		// Each engine's settings sit under its id and are decoded by the engine itself.
+		Blocks map[string]yaml.Node `yaml:",inline"`
+	} `yaml:"artifacts"`
+	Logging struct {
 		Level string `yaml:"level"` // debug, info, warn, error; default: info
 	} `yaml:"logging"`
 	Retention struct {
@@ -104,6 +112,18 @@ func loadConfig(path string, explicit bool) (config, error) {
 	}
 	if c.ArtifactsDir == "" {
 		return c, fmt.Errorf("%s: artifacts_dir must not be empty", path)
+	}
+	if b := c.Artifacts.Backend; b != "" && !slices.Contains(artifacts.IDs(), b) {
+		return c, fmt.Errorf("%s: artifacts.backend %q is unknown, registered: %s", path, b, strings.Join(artifacts.IDs(), ", "))
+	}
+	backend := cmp.Or(c.Artifacts.Backend, os.Getenv("ARTIFACTS_BACKEND"), "disk")
+	for id := range c.Artifacts.Blocks {
+		switch {
+		case !slices.Contains(artifacts.IDs(), id):
+			return c, fmt.Errorf("%s: unknown key artifacts.%s, backends: %s", path, id, strings.Join(artifacts.IDs(), ", "))
+		case id != backend:
+			return c, fmt.Errorf("%s: artifacts.%s is set but the backend is %q; set artifacts.backend: %s or remove the block", path, id, backend, id)
+		}
 	}
 	if c.Retention.RunnerLogDays < 0 {
 		return c, fmt.Errorf("%s: retention.runner_log_days must be 0 (keep forever) or more", path)

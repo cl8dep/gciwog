@@ -6,23 +6,21 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
+	"gciwog/internal/artifacts"
 	"gciwog/internal/coordinator/reports"
 	"gciwog/internal/pipeline"
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	maxArtifactSize = 100 << 20           // GitLab's default limit
-	defaultExpiry   = 30 * 24 * time.Hour // GitLab's default expire_in
-)
+const defaultExpiry = 30 * 24 * time.Hour // GitLab's default expire_in
 
-var artifactType = regexp.MustCompile(`^[a-z_]+$`)
+var maxArtifactSize int64 = 100 << 20 // GitLab's default limit
 
 func (s *Server) artifactsAPI(rt gin.IRouter) {
 	// gitlab-runner uploads the archive and each report as multipart/form-data with a "file" part.
@@ -43,7 +41,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Type == "" {
 			a.Type, a.Format = "archive", "zip"
 		}
-		if !artifactType.MatchString(a.Type) {
+		if !artifacts.TypePattern.MatchString(a.Type) {
 			http.Error(w, "bad artifact_type", http.StatusBadRequest)
 			return
 		}
@@ -78,26 +76,11 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Filename == "." || a.Filename == "/" {
 			a.Filename = a.Type
 		}
-		dir := filepath.Join(s.artifactsDir, strconv.FormatInt(j.ID, 10))
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			http.Error(w, "storage error", http.StatusInternalServerError)
-			return
-		}
-		tmp, err := os.CreateTemp(dir, ".upload-*")
+		unlock := s.lockJobArtifacts(j.ID)
+		// The reader fails past the limit, which aborts the write and keeps any earlier object of this type.
+		a.Size, err = s.artifacts.Put(r.Context(), j.ID, a.Type, &limitedReader{r: part, left: maxArtifactSize}) // one object per type; the name is kept in the record
 		if err != nil {
-			http.Error(w, "storage error", http.StatusInternalServerError)
-			return
-		}
-		a.Size, err = io.Copy(tmp, io.LimitReader(part, maxArtifactSize+1))
-		tmp.Close()
-		if err == nil && a.Size > maxArtifactSize {
-			err = &http.MaxBytesError{Limit: maxArtifactSize}
-		}
-		if err == nil {
-			err = os.Rename(tmp.Name(), filepath.Join(dir, a.Type)) // one file per type; the name is kept in the record
-		}
-		if err != nil {
-			os.Remove(tmp.Name())
+			unlock()
 			if errors.As(err, new(*http.MaxBytesError)) {
 				http.Error(w, "413 Request Entity Too Large", http.StatusRequestEntityTooLarge)
 				return
@@ -118,11 +101,12 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		jobID := j.ID
 		s.save(j)
 		s.mu.Unlock()
+		unlock()
 		slog.Info(fmt.Sprintf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size))
 
 		if p := reports.For(a.Type); p != nil {
 			func() { // synchronous so the job's finished event never precedes its stored report
-				f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(jobID, 10), p.Name()))
+				f, _, err := s.artifacts.Open(r.Context(), jobID, a.Type)
 				if err != nil {
 					slog.Info(fmt.Sprintf("job %d: open report %s: %v", jobID, a.Type, err))
 					return
@@ -183,44 +167,84 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, id int64,
 		http.NotFound(w, r)
 		return
 	}
-	f, err := os.Open(filepath.Join(s.artifactsDir, strconv.FormatInt(id, 10), typ))
+	f, size, err := s.artifacts.Open(r.Context(), id, typ)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer f.Close()
 	w.Header().Set("Content-Disposition", `attachment; filename="`+a.Filename+`"`)
-	http.ServeContent(w, r, a.Filename, time.Time{}, f)
+	if rs, ok := f.(io.ReadSeeker); ok {
+		http.ServeContent(w, r, a.Filename, time.Time{}, rs)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	io.Copy(w, f)
 }
 
 // ServeArtifact is serveArtifact for the UI, which checks the type itself.
 func (s *Server) ServeArtifact(w http.ResponseWriter, r *http.Request, id int64, typ string) {
-	if !artifactType.MatchString(typ) {
+	if !artifacts.TypePattern.MatchString(typ) {
 		http.NotFound(w, r)
 		return
 	}
 	s.serveArtifact(w, r, id, typ)
 }
 
-// ExpireArtifacts deletes artifacts past their expire_in.
+// limitedReader fails with a MaxBytesError once more than left bytes are read.
+type limitedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	if l.left -= int64(n); l.left < 0 {
+		return n, &http.MaxBytesError{Limit: maxArtifactSize}
+	}
+	return n, err
+}
+
+// ExpireArtifacts deletes artifacts past their expire_in. Store calls run without the main lock, as they may be remote.
 func (s *Server) ExpireArtifacts(now time.Time) {
+	type ref struct {
+		job *pipeline.Job
+		a   pipeline.Artifact
+	}
+	var due []ref
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, j := range s.jobs {
-		var kept []pipeline.Artifact
 		for _, a := range j.Artifacts {
-			if a.ExpireAt.IsZero() || a.ExpireAt.After(now) {
-				kept = append(kept, a)
-				continue
+			if !a.ExpireAt.IsZero() && !a.ExpireAt.After(now) {
+				due = append(due, ref{j, a})
 			}
-			if err := os.Remove(filepath.Join(s.artifactsDir, strconv.FormatInt(j.ID, 10), a.Type)); err != nil && !os.IsNotExist(err) {
-				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", j.ID, a.Type, err))
-				kept = append(kept, a)
-			}
-		}
-		if len(kept) != len(j.Artifacts) {
-			j.Artifacts = kept
-			s.save(j)
 		}
 	}
+	s.mu.Unlock()
+	for _, d := range due {
+		unlock := s.lockJobArtifacts(d.job.ID)
+		// A re-upload since the scan replaced the record: leave it and its object alone.
+		s.mu.Lock()
+		current := slices.ContainsFunc(d.job.Artifacts, func(a pipeline.Artifact) bool { return a == d.a })
+		s.mu.Unlock()
+		if current {
+			if err := s.artifacts.Delete(d.job.ID, d.a.Type); err != nil {
+				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", d.job.ID, d.a.Type, err))
+			} else {
+				s.mu.Lock()
+				d.job.Artifacts = slices.DeleteFunc(d.job.Artifacts, func(a pipeline.Artifact) bool { return a == d.a })
+				s.save(d.job)
+				s.mu.Unlock()
+			}
+		}
+		unlock()
+	}
+}
+
+// lockJobArtifacts serializes the object writes and deletes of one job, so expiry never removes a fresh upload.
+// ponytail: locks are never freed; one mutex per job that ever stored artifacts.
+func (s *Server) lockJobArtifacts(id int64) (unlock func()) {
+	m, _ := s.jobLocks.LoadOrStore(id, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	return m.(*sync.Mutex).Unlock
 }
