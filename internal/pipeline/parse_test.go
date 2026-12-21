@@ -319,3 +319,17 @@ func TestNeedsPipelineParse(t *testing.T) {
 		}
 	}
 }
+
+func TestSASTAndDASTReportsUploadRaw(t *testing.T) {
+	jobs, err := Parse([]byte("t:\n  script: [x]\n  artifacts:\n    reports:\n      sast: gl-sast-report.json\n      dast: gl-dast-report.json\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[any]any{}
+	for _, a := range jobs[0].Spec.Artifacts {
+		got[a["artifact_type"]] = a["artifact_format"]
+	}
+	if got["sast"] != "raw" || got["dast"] != "raw" {
+		t.Errorf("artifacts: %v", got)
+	}
+}

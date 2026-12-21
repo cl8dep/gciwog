@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { fileRange, vulnLocation } from '../vulnerabilities.ts';
 import { HttpError, get, post, type Job, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport, type LicenseReport } from '../api.ts';
 import { confirmPlay } from '../confirm.ts';
 import Markdown from '../components/Markdown.vue';
@@ -40,7 +41,8 @@ const severityRank = ['critical', 'high', 'medium', 'low', 'info', 'unknown'];
 const rank = (sev: string) => { const i = severityRank.indexOf(sev.toLowerCase()); return i < 0 ? severityRank.length : i; };
 const vulnTotals = ref({ total: 0, counts: {} as Record<string, number> });
 const vulnerabilities = ref<(Vulnerability & { job: string; scanner: string })[]>([]);
-const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning', secret_detection: 'Secret detection' };
+const scanners: Record<string, string> = { container_scanning: 'Container scanning', dependency_scanning: 'Dependency scanning', secret_detection: 'Secret detection', sast: 'SAST', dast: 'DAST' };
+const scannedResources = ref<number | null>(null);
 const selectedVuln = ref<(Vulnerability & { job?: string; scanner?: string }) | null>(null);
 const vulnDialog = ref<HTMLElement>();
 let vulnOpener: HTMLElement | null = null;
@@ -224,18 +226,21 @@ async function loadReports(pid: number) {
     const totals = { total: 0, counts: {} as Record<string, number> };
     const found: typeof vulnerabilities.value = [];
     let any = false;
+    let scanned: number | null = null;
     results.forEach((data, i) => {
       for (const [jid, r] of Object.entries(data)) {
         any = true;
+        if (typeof r.scanned_resources === 'number') scanned = (scanned ?? 0) + r.scanned_resources;
         // Reports stored before the findings table existed have another shape.
         const list = Array.isArray(r.vulnerabilities) ? r.vulnerabilities : [];
         totals.total += r.total ?? list.length;
         for (const [k, n] of Object.entries(r.counts ?? {})) totals.counts[k] = (totals.counts[k] ?? 0) + n;
         const job = p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
-        found.push(...list.map((v) => ({ ...v, job, scanner: scanners[types[i]] })));
+        found.push(...list.map((v) => ({ ...v, job, scanner: scanners[types[i]] + (r.scanner ? ` (${r.scanner})` : '') })));
       }
     });
     hasVulnReport.value = any;
+    scannedResources.value = scanned;
     vulnTotals.value = totals;
     vulnerabilities.value = found.sort((a, b) => rank(a.severity) - rank(b.severity));
   } catch {
@@ -436,13 +441,14 @@ async function act(path: string) {
             </template>
             <template v-else>
               <p class="gl-font-bold gl-text-default gl-mb-2">There are no security findings for this pipeline</p>
-              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code>, <code>artifacts:reports:dependency_scanning</code> or <code>artifacts:reports:secret_detection</code> to show results here.</p>
+              <p class="gl-text-sm">Configure a job with <code>artifacts:reports:container_scanning</code>, <code>artifacts:reports:dependency_scanning</code>, <code>artifacts:reports:secret_detection</code>, <code>artifacts:reports:sast</code> or <code>artifacts:reports:dast</code> to show results here.</p>
             </template>
           </div>
           <template v-else>
           <p class="gl-mb-4 gl-text-subtle">
             <span v-for="sev in severityRank.filter((k) => vulnCounts[k])" :key="sev" class="gl-mr-4 gl-capitalize"><strong>{{ vulnCounts[sev] }}</strong> {{ sev }}</span>
             <span v-if="vulnerabilities.length < vulnTotals.total">Showing {{ vulnerabilities.length }} of {{ vulnTotals.total }}</span>
+            <span v-if="scannedResources !== null" class="gl-ml-4">DAST scanned {{ scannedResources }} {{ scannedResources === 1 ? 'resource' : 'resources' }}</span>
           </p>
           <table role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
             <thead role="rowgroup"><tr role="row">
@@ -450,7 +456,7 @@ async function act(path: string) {
               <th role="columnheader"><div>Vulnerability</div></th>
               <th role="columnheader" style="width:170px"><div>CVE</div></th>
               <th role="columnheader"><div>Package</div></th>
-              <th role="columnheader"><div>Image or file</div></th>
+              <th role="columnheader"><div>Image, file or endpoint</div></th>
               <th role="columnheader" style="width:160px"><div>Scanner</div></th>
             </tr></thead>
             <tbody role="rowgroup">
@@ -459,7 +465,7 @@ async function act(path: string) {
                 <td role="cell" data-label="Vulnerability"><div>{{ v.name }}</div></td>
                 <td role="cell" data-label="CVE"><div class="gl-font-monospace">{{ v.cve }}</div></td>
                 <td role="cell" data-label="Package"><div>{{ [v.package, v.version].filter(Boolean).join(' ') }}</div></td>
-                <td role="cell" data-label="Image or file"><div class="gl-font-monospace">{{ v.image || (v.file && v.line ? `${v.file}:${v.line}` : v.file) }}</div></td>
+                <td role="cell" data-label="Image, file or endpoint"><div class="gl-font-monospace gl-break-all">{{ vulnLocation(v) }}</div></td>
                 <td role="cell" data-label="Scanner"><div>{{ v.scanner }}</div></td>
               </tr>
             </tbody>
@@ -747,7 +753,15 @@ async function act(path: string) {
             </tr>
             <tr v-if="selectedVuln.file" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">File</td>
-              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.line ? `${selectedVuln.file}:${selectedVuln.line}` : selectedVuln.file }}</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ fileRange(selectedVuln) }}</td>
+            </tr>
+            <tr v-if="selectedVuln.path || selectedVuln.host" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Endpoint</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ [selectedVuln.http_method, selectedVuln.path].filter(Boolean).join(' ') }}{{ selectedVuln.param ? ` (${selectedVuln.param})` : '' }}<template v-if="selectedVuln.host"> on {{ selectedVuln.host }}</template></td>
+            </tr>
+            <tr v-if="selectedVuln.class || selectedVuln.method" class="gl-border-b gl-border-default">
+              <td class="gl-py-2 gl-pr-4 gl-font-bold">Code</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ [selectedVuln.class, selectedVuln.method].filter(Boolean).join('.') }}</td>
             </tr>
             <tr v-if="selectedVuln.commit && /[^0]/.test(selectedVuln.commit)" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">Commit</td>
