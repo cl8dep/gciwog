@@ -38,12 +38,12 @@ watch(() => [props.jobId, props.stamp], async (_, __, onCleanup) => {
         <span v-for="t in [...a11yTypes, 'unknown'].filter((k) => report!.counts[k])" :key="t" class="gl-mr-3"><strong>{{ report.counts[t] }}</strong> {{ t === 'unknown' ? 'unknown' : label(t) }}</span>
       </template>
     </p>
-    <div v-for="pg in report.pages.filter((p) => p.issues.length)" :key="pg.url" class="gl-mt-4">
+    <div v-for="(pg, pi) in report.pages" :key="pi" class="gl-mt-4">
       <p class="gl-mb-2 gl-break-all gl-font-bold">{{ pg.url }}</p>
       <div v-for="(i, n) in pg.issues" :key="n" class="gl-mb-3 gl-border-t gl-pt-3">
         <p class="gl-mb-1">
           <span :class="['gl-badge badge badge-pill', a11yBadge(i.type)]"><span class="gl-badge-content gl-capitalize">{{ i.type }}</span></span>
-          <span class="gl-ml-2 gl-break-words">{{ i.message }}</span>
+          <span class="gl-ml-2 gl-break-all">{{ i.message }}</span>
         </p>
         <p v-if="i.code" class="gl-mb-1 gl-break-all gl-text-subtle gl-text-sm">{{ i.code }}</p>
         <p v-if="i.selector" class="gl-mb-1 gl-break-all gl-text-sm"><code>{{ i.selector }}</code></p>

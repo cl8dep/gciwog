@@ -123,23 +123,39 @@ func TestAccessibilityBoundsPages(t *testing.T) {
 		if i > 0 {
 			b.WriteString(",")
 		}
-		fmt.Fprintf(&b, `"http://a/%d":[{"type":"error"}]`, i)
+		fmt.Fprintf(&b, `"http://a/%d":[{"type":"error"}],"http://e/%d":[]`, i, i)
 	}
 	b.WriteString("}")
 	r := a11y(t, b.String())
 	if r["truncated"] != true || len(r["pages"].([]any)) != maxAccessibilityIssues {
 		t.Errorf("pages %d truncated %v", len(r["pages"].([]any)), r["truncated"])
 	}
-	var e strings.Builder
-	e.WriteString("{")
-	for i := range maxAccessibilityPages + 100 {
+}
+
+func TestAccessibilityKeepsWorstFirst(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"http://a/":[`)
+	for i := range 600 {
 		if i > 0 {
-			e.WriteString(",")
+			b.WriteString(",")
 		}
-		fmt.Fprintf(&e, `"http://a/%d":[]`, i)
+		b.WriteString(`{"type":"notice","message":"n"}`)
 	}
-	e.WriteString("}")
-	if n := len(a11y(t, e.String())["pages"].([]any)); n != maxAccessibilityPages {
-		t.Errorf("empty pages kept: %d", n)
+	b.WriteString(`],"http://b/":[` + strings.Repeat(`{"type":"error","message":"e"},`, 4) + `{"type":"error","message":"e"}]}`)
+	r := a11y(t, b.String())
+	pages := r["pages"].([]any)
+	if r["truncated"] != true || len(pages) != 2 {
+		t.Fatalf("unexpected: %v", r)
+	}
+	errs := 0
+	for _, p := range pages {
+		for _, i := range p.(map[string]any)["issues"].([]any) {
+			if i.(map[string]any)["type"] == "error" {
+				errs++
+			}
+		}
+	}
+	if errs != 5 {
+		t.Errorf("kept %d errors, want 5", errs)
 	}
 }
