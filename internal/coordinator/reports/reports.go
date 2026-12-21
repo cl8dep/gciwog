@@ -35,6 +35,8 @@ func For(artifactType string) Parser {
 		return coverageParser{artifactType}
 	case "cyclonedx":
 		return cyclonedxParser{}
+	case "requirements", "requirements_v2":
+		return requirementsParser{artifactType}
 	default:
 		return nil
 	}

@@ -7,6 +7,7 @@ import { confirmPlay } from '../confirm.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
+import RequirementsReport from '../components/RequirementsReport.vue';
 import NotFound from './NotFound.vue';
 import RepoName from '../components/RepoName.vue';
 import Sha from '../components/Sha.vue';
@@ -361,6 +362,7 @@ const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archiv
 const performance = ref<PerformanceSubject[]>([]);
 // The plugin's overall score leads each subject.
 const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
+const requirementTypes = computed(() => j.value?.artifacts.map((a) => a.type).filter((t) => t === 'requirements' || t === 'requirements_v2') ?? []);
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -600,6 +602,7 @@ const logState = computed(() => {
                 </p>
               </div>
             </div>
+            <RequirementsReport v-for="t in requirementTypes" :key="t" :job-id="j.id" :type="t" />
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">
                 <span class="gl-flex gl-font-bold">Commit</span> <Sha :sha="j.pipeline.sha" :url="j.pipeline.commit_url" cls="commit-sha-container" />

@@ -595,3 +595,20 @@ func TestSASTAndDASTReportRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestRequirementsReportRoute(t *testing.T) {
+	e := newEnv(t, nil)
+	job := e.add("o/r", "main", false, twoStages).Jobs[0]
+	data, err := reports.For("requirements").Parse(strings.NewReader(`{"1":"passed","2":"failed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.InsertReport(job.ID, "requirements", data); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d/report/requirements", job.ID), "", &got)
+	if got["total"] != float64(2) || len(got["items"].([]any)) != 2 {
+		t.Errorf("report: %v", got)
+	}
+}
