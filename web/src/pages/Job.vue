@@ -613,6 +613,7 @@ const logState = computed(() => {
               <p v-for="r in loadRows" :key="r.label" class="gl-mb-0 gl-mt-2 gl-flex gl-justify-between gl-gap-3">
                 <span>{{ r.label }}</span> <strong>{{ r.value }}</strong>
               </p>
+              <p v-if="loadPerf?.truncated" class="gl-mb-0 gl-mt-2 gl-text-subtle">Report truncated</p>
             </div>
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">

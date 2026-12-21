@@ -19,38 +19,54 @@ const (
 	maxLoadNameRunes = 100
 )
 
+var builtinLoad = map[string]bool{"http_reqs": true, "http_req_failed": true, "http_req_duration": true, "http_req_waiting": true, "checks": true, "iterations": true, "vus": true, "vus_max": true}
+
 type LoadPerformance struct {
 	Metrics   map[string]map[string]float64 `json:"metrics"`
 	Truncated bool                          `json:"truncated,omitempty"`
 }
 
 func (loadPerformanceParser) Parse(r io.Reader) (any, error) {
-	r, err := decompress(io.LimitReader(r, maxLoadInput))
+	r, err := decompress(r)
 	if err != nil {
 		return nil, err
+	}
+	// The cap goes after decompress so a small gzip bomb cannot expand past it.
+	raw, err := io.ReadAll(io.LimitReader(r, maxLoadInput+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxLoadInput {
+		return nil, errors.New("report too large")
 	}
 	var root struct {
 		Metrics map[string]json.RawMessage `json:"metrics"`
 	}
-	if err := json.NewDecoder(r).Decode(&root); err != nil {
+	if err := json.Unmarshal(raw, &root); err != nil {
 		return nil, err
 	}
 	names := make([]string, 0, len(root.Metrics))
 	for n := range root.Metrics {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	// The metrics the UI reads come first so the cap cannot drop them.
+	sort.Slice(names, func(i, j int) bool {
+		bi, bj := builtinLoad[names[i]], builtinLoad[names[j]]
+		return bi != bj && bi || bi == bj && names[i] < names[j]
+	})
 	out := LoadPerformance{Metrics: map[string]map[string]float64{}}
 	for _, n := range names {
 		stats := loadStats(root.Metrics[n])
 		if len(stats) == 0 {
 			continue
 		}
-		if len(out.Metrics) == maxLoadMetrics {
+		key := truncate(n, maxLoadNameRunes)
+		_, dup := out.Metrics[key]
+		if dup || len(out.Metrics) == maxLoadMetrics {
 			out.Truncated = true
-			break
+			continue
 		}
-		out.Metrics[truncate(n, maxLoadNameRunes)] = stats
+		out.Metrics[key] = stats
 	}
 	if len(out.Metrics) == 0 {
 		return nil, errors.New("no metrics")

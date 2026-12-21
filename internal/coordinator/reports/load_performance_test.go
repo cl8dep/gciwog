@@ -1,6 +1,8 @@
 package reports
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"os"
 	"strings"
@@ -78,5 +80,41 @@ func TestLoadPerformanceHuge(t *testing.T) {
 	in := `{"metrics":{"a":{"x":1}},"pad":"` + strings.Repeat("p", maxLoadInput) + `"}`
 	if _, err := parseLoad(t, in); err == nil {
 		t.Error("input over the cap should fail, not be read whole")
+	}
+}
+
+func TestLoadPerformanceGzipBomb(t *testing.T) {
+	var z bytes.Buffer
+	w := gzip.NewWriter(&z)
+	w.Write([]byte(`{"metrics":{"a":{"x":1}},"pad":"`))
+	w.Write(bytes.Repeat([]byte("p"), 4*maxLoadInput))
+	w.Write([]byte(`"}`))
+	w.Close()
+	if z.Len() > 64<<10 {
+		t.Fatalf("test input is not small: %d", z.Len())
+	}
+	if _, err := For("load_performance").Parse(&z); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("gzip bomb: %v", err)
+	}
+}
+
+func TestLoadPerformanceKeepsBuiltins(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"metrics":{"http_reqs":{"rate":1},"http_req_duration":{"avg":1}`)
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&b, `,"a%03d":{"x":1}`, i)
+	}
+	b.WriteString(`}}`)
+	r, err := parseLoad(t, b.String())
+	if err != nil || len(r.Metrics) != maxLoadMetrics || !r.Truncated || r.Metrics["http_reqs"] == nil || r.Metrics["http_req_duration"] == nil {
+		t.Errorf("%d %v %v", len(r.Metrics), r.Truncated, err)
+	}
+}
+
+func TestLoadPerformanceNameCollision(t *testing.T) {
+	long := strings.Repeat("n", maxLoadNameRunes+10)
+	r, err := parseLoad(t, fmt.Sprintf(`{"metrics":{"%sA":{"x":1},"%sB":{"x":2}}}`, long, long))
+	if err != nil || len(r.Metrics) != 1 || !r.Truncated {
+		t.Errorf("%v %v", r, err)
 	}
 }

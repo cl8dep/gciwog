@@ -23,3 +23,12 @@ test('loadSummary formats the k6 metrics', () => {
 test('loadSummary of an empty report has no rows', () => {
   assert.deepEqual(loadSummary({ metrics: {} }), []);
 });
+
+test('loadSummary reads the handleSummary rate shape and passes/fails', () => {
+  const by = Object.fromEntries(loadSummary({ metrics: {
+    http_req_failed: { rate: 0.25, passes: 1, fails: 3 },
+    checks: { passes: 9, fails: 1 },
+  } }).map((r) => [r.label, r.value]));
+  assert.equal(by['Error rate'], '25%');
+  assert.equal(by['Checks passed'], '90%');
+});
