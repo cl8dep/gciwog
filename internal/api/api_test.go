@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"gciwog/internal/api"
 	"gciwog/internal/auth"
 	"gciwog/internal/coordinator"
+	"gciwog/internal/coordinator/reports"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -560,5 +562,36 @@ func TestManualConfirmationInJobJSON(t *testing.T) {
 	}
 	if found != "Ship it?" {
 		t.Errorf("pipeline graph: %q", found)
+	}
+}
+
+func TestSASTAndDASTReportRoutes(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("o/r", "main", false, twoStages)
+	job := p.Jobs[0]
+	for typ, file := range map[string]string{"sast": "gl-sast-report.json", "dast": "gl-dast-report.json"} {
+		f, err := os.Open("../coordinator/reports/testdata/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := reports.For(typ).Parse(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.InsertReport(job.ID, typ, data); err != nil {
+			t.Fatal(err)
+		}
+		var byPipeline map[string]map[string]any
+		e.do(nil, "GET", fmt.Sprintf("/api/v1/pipelines/%d/report/%s", p.ID, typ), "", &byPipeline)
+		var byJob map[string]any
+		e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d/report/%s", job.ID, typ), "", &byJob)
+		r := byPipeline[fmt.Sprint(job.ID)]
+		if r["total"] != float64(2) || byJob["total"] != float64(2) || len(r["vulnerabilities"].([]any)) != 2 {
+			t.Errorf("%s: pipeline %v job %v", typ, r, byJob)
+		}
+		if _, has := r["scanned_resources"]; has != (typ == "dast") {
+			t.Errorf("%s: scanned_resources in %v", typ, r)
+		}
 	}
 }

@@ -1,0 +1,30 @@
+{
+  "version": "15.1.4",
+  "vulnerabilities": [
+    {
+      "id": "b6a1c4a1",
+      "name": "Use of a broken or risky cryptographic algorithm",
+      "description": "The MD5 hash function is cryptographically broken.",
+      "severity": "Medium",
+      "solution": "Use SHA-256 or stronger.",
+      "identifiers": [
+        {"type": "semgrep_id", "name": "semgrep.rules.md5", "value": "rules.md5"},
+        {"type": "cwe", "name": "CWE-327", "value": "327", "url": "https://cwe.mitre.org/data/definitions/327.html"},
+        {"type": "owasp", "name": "A02:2021 - Cryptographic Failures", "value": "A02:2021"}
+      ],
+      "links": [{"name": "Rule", "url": "https://semgrep.dev/r/rules.md5"}, {"url": "javascript:alert(1)"}],
+      "location": {"file": "src/main/App.java", "start_line": 12, "end_line": 14, "class": "com.example.App", "method": "hash"}
+    },
+    {
+      "id": "e2",
+      "message": "SQL injection",
+      "severity": "Critical",
+      "location": {"file": "db.py", "start_line": 3}
+    }
+  ],
+  "scan": {
+    "analyzer": {"id": "semgrep", "name": "Semgrep", "vendor": {"name": "GitLab"}, "version": "5.0.0"},
+    "scanner": {"id": "semgrep", "name": "Semgrep", "vendor": {"name": "GitLab"}, "version": "1.0.0"},
+    "type": "sast", "start_time": "2025-01-01T00:00:00", "end_time": "2025-01-01T00:01:00", "status": "success"
+  }
+}

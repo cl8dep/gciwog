@@ -3,6 +3,7 @@ package reports_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -92,13 +93,10 @@ func TestForUnknown(t *testing.T) {
 	if For("archive") != nil {
 		t.Error("archive should not have a parser")
 	}
-	if For("sast") != nil {
-		t.Error("sast should not have a parser yet")
-	}
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning", "dependency_scanning", "secret_detection", "cyclonedx"} {
+	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning", "dependency_scanning", "secret_detection", "sast", "dast", "cyclonedx"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
@@ -416,5 +414,101 @@ func TestVulnerabilityParserToleratesBadLocationTypes(t *testing.T) {
 	vs := data.(map[string]any)["vulnerabilities"].([]any)
 	if len(vs) != 2 || vs[0].(map[string]any)["line"] != nil || vs[1].(map[string]any)["commit"] != "abc" {
 		t.Errorf("unexpected: %v", vs)
+	}
+}
+
+func parseFixture(t *testing.T, typ, input string) map[string]any {
+	t.Helper()
+	data, err := For(typ).Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data.(map[string]any)
+}
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSASTParser(t *testing.T) {
+	out := parseFixture(t, "sast", fixture(t, "gl-sast-report.json"))
+	vs := out["vulnerabilities"].([]any)
+	if out["total"] != float64(2) || out["scanner"] != "Semgrep" || out["scanned_resources"] != nil || len(vs) != 2 {
+		t.Fatalf("report: %v", out)
+	}
+	if vs[0].(map[string]any)["name"] != "SQL injection" {
+		t.Errorf("critical first, message as the name: %v", vs[0])
+	}
+	m := vs[1].(map[string]any)
+	if m["file"] != "src/main/App.java" || m["line"] != float64(12) || m["end_line"] != float64(14) || m["class"] != "com.example.App" || m["method"] != "hash" || len(m["identifiers"].([]any)) != 3 || len(m["links"].([]any)) != 2 {
+		t.Errorf("finding: %v", m)
+	}
+}
+
+func TestSASTToleratesWrongTypes(t *testing.T) {
+	out := parseFixture(t, "sast", `{"vulnerabilities":[{"name":7,"severity":["x"],"description":{},"identifiers":"cwe","links":3,
+"location":{"file":9,"start_line":"1","end_line":null,"class":[],"method":true}},{"name":"ok","severity":"High","location":{"file":"a.go","start_line":4}}],"scan":{"scanner":"x","scanned_resources":5}}`)
+	vs := out["vulnerabilities"].([]any)
+	if out["total"] != float64(2) || len(vs) != 2 || vs[0].(map[string]any)["name"] != "ok" || vs[0].(map[string]any)["line"] != float64(4) {
+		t.Errorf("unexpected: %v", out)
+	}
+}
+
+func TestSASTSeverityOrderAndCap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"vulnerabilities":[{"name":"weird","severity":"Bogus"},{"name":"u","severity":"Unknown"}`)
+	for i := 0; i < 600; i++ {
+		b.WriteString(`,{"name":"low","severity":"Low"}`)
+	}
+	b.WriteString(`,{"name":"crit","severity":"Critical"}]}`)
+	out := parseFixture(t, "sast", b.String())
+	vs := out["vulnerabilities"].([]any)
+	if out["total"] != float64(603) || len(vs) != 500 || vs[0].(map[string]any)["name"] != "crit" {
+		t.Errorf("total %v kept %d first %v", out["total"], len(vs), vs[0])
+	}
+	b.Reset()
+	b.WriteString(`{"vulnerabilities":[{"name":"weird","severity":"Bogus"},{"name":"u","severity":"Unknown"},{"name":"h","severity":"High"}]}`)
+	vs = parseFixture(t, "sast", b.String())["vulnerabilities"].([]any)
+	if vs[0].(map[string]any)["name"] != "h" || vs[2].(map[string]any)["name"] != "weird" {
+		t.Errorf("unknown severities last: %v", vs)
+	}
+}
+
+func TestDASTParserKeepsNoRequestData(t *testing.T) {
+	data, err := For("dast").Parse(strings.NewReader(fixture(t, "gl-dast-report.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(data)
+	for _, leak := range []string{"FAKE-", "Authorization", "Bearer", "headers", "body", "Set-Cookie", "evidence"} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("output leaks %q: %s", leak, b)
+		}
+	}
+	out := data.(map[string]any)
+	if out["scanned_resources"] != float64(3) || out["scanner"] != "ZAProxy" || out["total"] != float64(2) {
+		t.Errorf("report: %s", b)
+	}
+	vs := out["vulnerabilities"].([]any)
+	m := vs[1].(map[string]any)
+	if m["http_method"] != "GET" || m["path"] != "/login" || m["param"] != "session" || m["host"] != "https://app.test:8443" || m["name"] != "Cookie without HttpOnly flag" {
+		t.Errorf("finding: %v", m)
+	}
+	if vs[0].(map[string]any)["http_method"] != "POST" {
+		t.Errorf("high first: %v", vs[0])
+	}
+}
+
+func TestDASTClipsLongEvidenceAndNames(t *testing.T) {
+	long := strings.Repeat("A", 500)
+	out := parseFixture(t, "dast", `{"vulnerabilities":[{"name":"`+long+`","severity":"Low","evidence":{"summary":"`+long+`"},"location":{"param":"`+long+`","path":"/`+long+`"}}],"scan":{}}`)
+	b, _ := json.Marshal(out)
+	if len(b) > 1000 || out["scanned_resources"] != float64(0) {
+		t.Errorf("not clipped (%d bytes): %s", len(b), b)
 	}
 }

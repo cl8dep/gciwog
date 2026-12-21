@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -28,7 +29,7 @@ func For(artifactType string) Parser {
 		return terraformParser{}
 	case "browser_performance", "performance": // "performance" is GitLab's deprecated name
 		return performanceParser{artifactType}
-	case "container_scanning", "dependency_scanning", "secret_detection":
+	case "container_scanning", "dependency_scanning", "secret_detection", "sast", "dast":
 		return vulnerabilityParser{name: artifactType}
 	case "cobertura", "jacoco":
 		return coverageParser{artifactType}
@@ -221,9 +222,11 @@ func (performanceParser) Parse(r io.Reader) (any, error) {
 	return subjects, nil
 }
 
-// --- Container, dependency scanning and secret detection ---
+// --- Container, dependency scanning, secret detection, SAST and DAST ---
 
-// These report types share GitLab's vulnerability schema; they differ in location.image, location.file and location.dependency.
+// These report types share GitLab's vulnerability schema; they differ in location.
+// DAST findings keep only method, path without its query, param and host, never evidence:
+// the request and response data in them can hold cookies and tokens.
 // Secret detection findings never keep description or raw_source_code_extract, which can hold the secret itself.
 type vulnerabilityParser struct{ name string }
 
@@ -242,11 +245,40 @@ type Vulnerability struct {
 	Image       string       `json:"image,omitempty"`
 	File        string       `json:"file,omitempty"`
 	Line        int          `json:"line,omitempty"`
+	EndLine     int          `json:"end_line,omitempty"`
+	Class       string       `json:"class,omitempty"`
+	Method      string       `json:"method,omitempty"`
+	Host        string       `json:"host,omitempty"`
+	HTTPMethod  string       `json:"http_method,omitempty"`
+	Path        string       `json:"path,omitempty"`
+	Param       string       `json:"param,omitempty"`
 	Commit      string       `json:"commit,omitempty"`
 	Description string       `json:"description,omitempty"`
 	Solution    string       `json:"solution,omitempty"`
 	Identifiers []Identifier `json:"identifiers,omitempty"`
 	Links       []Link       `json:"links,omitempty"`
+}
+
+// lenient reads a JSON string and leaves any other type empty, so one odd field cannot fail the report.
+type lenient string
+
+func (l *lenient) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		*l = lenient(s)
+	}
+	return nil
+}
+
+// lenientList decodes a list and drops it when it has the wrong type.
+type lenientList[T any] []T
+
+func (l *lenientList[T]) UnmarshalJSON(b []byte) error {
+	var v []T
+	if json.Unmarshal(b, &v) == nil {
+		*l = v
+	}
+	return nil
 }
 
 type Identifier struct {
@@ -267,22 +299,29 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		return nil, err
 	}
 	type finding struct {
-		Name        string       `json:"name"`
-		Description string       `json:"description"`
-		Severity    string       `json:"severity"`
-		Solution    string       `json:"solution"`
-		Identifiers []Identifier `json:"identifiers"`
-		Links       []Link       `json:"links"`
+		Name        lenient                 `json:"name"`
+		Message     lenient                 `json:"message"`
+		Description lenient                 `json:"description"`
+		Severity    lenient                 `json:"severity"`
+		Solution    lenient                 `json:"solution"`
+		Identifiers lenientList[Identifier] `json:"identifiers"`
+		Links       lenientList[Link]       `json:"links"`
 		Location    struct {
-			Image      string          `json:"image"`
-			File       string          `json:"file"`
+			Image      lenient         `json:"image"`
+			File       lenient         `json:"file"`
 			StartLine  json.RawMessage `json:"start_line"`
+			EndLine    json.RawMessage `json:"end_line"`
+			Class      lenient         `json:"class"`
+			Method     lenient         `json:"method"`
+			Hostname   lenient         `json:"hostname"`
+			Path       lenient         `json:"path"`
+			Param      lenient         `json:"param"`
 			Commit     json.RawMessage `json:"commit"`
 			Dependency struct {
 				Package struct {
-					Name string `json:"name"`
+					Name lenient `json:"name"`
 				} `json:"package"`
-				Version string `json:"version"`
+				Version lenient `json:"version"`
 			} `json:"dependency"`
 		} `json:"location"`
 	}
@@ -295,7 +334,8 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	// Scans can have tens of thousands of findings and the raw artifact keeps them all, so
 	// stream them: count every one, keep at most the cap per severity, and the worst ones win below.
 	counts := map[string]int{}
-	total := 0
+	total, scanned := 0, 0
+	scanner := ""
 	buckets := make([][]Vulnerability, len(severityOrder)+1)
 	dec := json.NewDecoder(r)
 	if err := expectDelim(dec, '{'); err != nil {
@@ -305,6 +345,26 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		key, err := dec.Token()
 		if err != nil {
 			return nil, err
+		}
+		if key == "scan" {
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, err
+			}
+			var sc struct {
+				Scanner struct {
+					Name lenient `json:"name"`
+				} `json:"scanner"`
+				ScannedResources json.RawMessage `json:"scanned_resources"`
+			}
+			if json.Unmarshal(raw, &sc) == nil {
+				scanner = truncate(string(sc.Scanner.Name), 80)
+				var res []json.RawMessage
+				if json.Unmarshal(sc.ScannedResources, &res) == nil {
+					scanned = len(res)
+				}
+			}
+			continue
 		}
 		if key != "vulnerabilities" {
 			if err := skipValue(dec); err != nil {
@@ -321,17 +381,18 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				return nil, err
 			}
 			total++
-			counts[strings.ToLower(v.Severity)]++
-			k := rank(v.Severity)
+			sev := string(v.Severity)
+			counts[strings.ToLower(sev)]++
+			k := rank(sev)
 			if len(buckets[k]) >= maxVulnerabilities {
 				continue
 			}
 			x := Vulnerability{
-				Severity: v.Severity, Name: v.Name, Description: v.Description, Solution: v.Solution, Identifiers: v.Identifiers, Links: v.Links, Image: v.Location.Image, File: v.Location.File, Line: intOrZero(v.Location.StartLine), Commit: commitSha(v.Location.Commit),
-				Package: v.Location.Dependency.Package.Name, Version: v.Location.Dependency.Version,
+				Severity: sev, Name: string(v.Name), Description: string(v.Description), Solution: string(v.Solution), Identifiers: v.Identifiers, Links: v.Links, Image: string(v.Location.Image), File: string(v.Location.File), Line: intOrZero(v.Location.StartLine), Commit: commitSha(v.Location.Commit),
+				Package: string(v.Location.Dependency.Package.Name), Version: string(v.Location.Dependency.Version),
 			}
-			secret := p.name == "secret_detection"
-			if secret {
+			switch p.name {
+			case "secret_detection":
 				// Anything but the name, severity and location may carry the secret.
 				x = Vulnerability{Severity: x.Severity, Name: x.Name, File: x.File, Line: x.Line, Commit: x.Commit}
 				for _, id := range v.Identifiers {
@@ -342,9 +403,17 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				}
 				buckets[k] = append(buckets[k], x)
 				continue
+			case "sast":
+				x = Vulnerability{
+					Severity: sev, Name: truncate(firstNonEmpty(x.Name, string(v.Message)), 200), File: x.File, Line: x.Line, EndLine: intOrZero(v.Location.EndLine),
+					Class: truncate(string(v.Location.Class), 200), Method: truncate(string(v.Location.Method), 200),
+					Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Identifiers: x.Identifiers, Links: x.Links,
+				}
+			case "dast":
+				x = dastFinding(x, v.Location.Hostname, v.Location.Path, v.Location.Param, v.Location.Method)
 			}
 			if x.Name == "" { // name is optional in the schema and trivy omits it
-				x.Name = truncate(firstLine(v.Description), 120)
+				x.Name = truncate(firstLine(string(v.Description)), 120)
 			}
 			for _, id := range v.Identifiers {
 				if id.Type == "cve" {
@@ -368,18 +437,55 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	if len(out) > maxVulnerabilities {
 		out = out[:maxVulnerabilities]
 	}
+	var scannedPtr *int
+	if p.name == "dast" {
+		scannedPtr = &scanned
+	}
 	// Round-trip through JSON so the API returns it as-is, like the other parsers.
 	b, err := json.Marshal(struct {
-		Total           int             `json:"total"`
-		Counts          map[string]int  `json:"counts"`
-		Vulnerabilities []Vulnerability `json:"vulnerabilities"`
-	}{total, counts, out})
+		Total            int             `json:"total"`
+		Counts           map[string]int  `json:"counts"`
+		Scanner          string          `json:"scanner,omitempty"`
+		ScannedResources *int            `json:"scanned_resources,omitempty"`
+		Vulnerabilities  []Vulnerability `json:"vulnerabilities"`
+	}{total, counts, scanner, scannedPtr, out})
 	if err != nil {
 		return nil, err
 	}
 	var res any
 	err = json.Unmarshal(b, &res)
 	return res, err
+}
+
+const maxText = 2000
+
+// dastFinding keeps only what is safe to show; location is the raw host, path, param and HTTP method; evidence is never kept.
+func dastFinding(x Vulnerability, host, path, param, method lenient) Vulnerability {
+	out := Vulnerability{
+		Severity: x.Severity, Name: truncate(x.Name, 200), Host: hostOnly(string(host)), HTTPMethod: truncate(strings.ToUpper(string(method)), 16),
+		Path: truncate(stripQuery(string(path)), 300), Param: truncate(string(param), 120),
+		Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Links: x.Links,
+	}
+	for _, id := range x.Identifiers {
+		out.Identifiers = append(out.Identifiers, Identifier{Type: truncate(id.Type, 40), Name: truncate(id.Name, 120), Value: truncate(id.Value, 120), URL: id.URL})
+	}
+	return out
+}
+
+func stripQuery(s string) string {
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// hostOnly keeps scheme and host: userinfo, path and query can carry credentials.
+func hostOnly(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return truncate(stripQuery(s), 200)
+	}
+	return truncate(u.Scheme+"://"+u.Host, 200)
 }
 
 // intOrZero and commitSha ignore values of the wrong type so one odd finding cannot fail the report.
