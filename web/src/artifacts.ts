@@ -1,4 +1,5 @@
 import { words } from './format.ts';
+import type { PerformanceSubject } from './api.ts';
 
 export const kind = (type: string) => (type === 'archive' ? 'Archive' : `${words(type).replace(/^./, (c) => c.toUpperCase())} report`);
 
@@ -12,3 +13,6 @@ export function bytes(n: number): string {
 
 // Percent of lines covered, one decimal; a file or report without lines counts as 0.
 export const pct = (covered: number, valid: number) => (valid ? Math.round((covered / valid) * 1000) / 10 : 0);
+
+// The plugin's overall score leads each subject.
+export const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
