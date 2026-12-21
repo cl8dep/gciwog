@@ -66,6 +66,33 @@ type JUnitCase struct {
 	Message   string  `json:"message,omitempty"`
 }
 
+// maxDecompressed caps what a gzip report may expand to (all members), so a small upload cannot exhaust memory.
+// Plain reports are already bounded by the artifact upload limit.
+var maxDecompressed int64 = 128 << 20
+
+var errTooLarge = errors.New("report too large")
+
+type cappedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (c *cappedReader) Read(p []byte) (int, error) {
+	if c.left <= 0 {
+		var one [1]byte
+		if n, _ := c.r.Read(one[:]); n > 0 {
+			return 0, errTooLarge
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > c.left {
+		p = p[:c.left]
+	}
+	n, err := c.r.Read(p)
+	c.left -= int64(n)
+	return n, err
+}
+
 // decompress transparently handles gzip-compressed reports (gitlab-runner compresses report artifacts).
 func decompress(r io.Reader) (io.Reader, error) {
 	buf := make([]byte, 2)
@@ -75,7 +102,11 @@ func decompress(r io.Reader) (io.Reader, error) {
 	}
 	combined := io.MultiReader(bytes.NewReader(buf[:n]), r)
 	if n == 2 && buf[0] == 0x1f && buf[1] == 0x8b {
-		return gzip.NewReader(combined)
+		zr, err := gzip.NewReader(combined)
+		if err != nil {
+			return nil, err
+		}
+		return &cappedReader{zr, maxDecompressed}, nil
 	}
 	return combined, nil
 }
