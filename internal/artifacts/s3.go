@@ -16,7 +16,7 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
-// S3Config selects an S3-compatible bucket (AWS S3, MinIO, Cloudflare R2).
+// S3Config selects an S3-compatible bucket (AWS S3, Cloudflare R2, Garage, SeaweedFS).
 type S3Config struct {
 	Endpoint  string // host[:port] or URL; empty means AWS
 	Region    string
@@ -24,7 +24,7 @@ type S3Config struct {
 	Prefix    string
 	AccessKey string // empty falls back to the standard AWS environment variables
 	SecretKey string
-	PathStyle bool // MinIO and most self-hosted services need it
+	PathStyle bool // most self-hosted services need it
 }
 
 // S3 keeps objects as <prefix>/<job id>/<type>.
