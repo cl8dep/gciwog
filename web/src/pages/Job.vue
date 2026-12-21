@@ -2,8 +2,9 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
-import { HttpError, get, post, type JobDetail, type PerformanceSubject, type Trace } from '../api.ts';
+import { HttpError, get, post, type JobDetail, type LoadPerformance, type PerformanceSubject, type Trace } from '../api.ts';
 import { confirmPlay } from '../confirm.ts';
+import { loadSummary } from '../loadPerformance.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -361,6 +362,13 @@ const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archiv
 const performance = ref<PerformanceSubject[]>([]);
 // The plugin's overall score leads each subject.
 const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
+const loadPerf = ref<LoadPerformance | null>(null);
+const loadRows = computed(() => (loadPerf.value ? loadSummary(loadPerf.value) : []));
+const hasLoadPerf = computed(() => !!j.value?.artifacts.some((a) => a.type === 'load_performance'));
+// The report can be missing or unparsable even when the artifact exists; then nothing is shown.
+watch(hasLoadPerf, async (has) => {
+  loadPerf.value = has ? await get<LoadPerformance>(`/jobs/${id}/report/load_performance`).catch(() => null) : null;
+}, { immediate: true });
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -599,6 +607,12 @@ const logState = computed(() => {
                   <span :class="m.name === 'Total Score' ? 'gl-font-bold' : ''">{{ m.name }}</span> <strong>{{ m.value }}</strong>
                 </p>
               </div>
+            </div>
+            <div v-if="loadRows.length" class="gl-detail-layout-sidebar-item">
+              <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Load performance</h2>
+              <p v-for="r in loadRows" :key="r.label" class="gl-mb-0 gl-mt-2 gl-flex gl-justify-between gl-gap-3">
+                <span>{{ r.label }}</span> <strong>{{ r.value }}</strong>
+              </p>
             </div>
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">

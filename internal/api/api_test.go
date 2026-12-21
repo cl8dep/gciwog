@@ -595,3 +595,28 @@ func TestSASTAndDASTReportRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadPerformanceReportRoute(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("o/r", "main", false, twoStages)
+	job := p.Jobs[0]
+	f, err := os.Open("../coordinator/reports/testdata/k6-summary.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := reports.For("load_performance").Parse(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.InsertReport(job.ID, "load_performance", data); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Metrics map[string]map[string]float64 `json:"metrics"`
+	}
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d/report/load_performance", job.ID), "", &got)
+	if got.Metrics["http_req_duration"]["p(95)"] != 241.9 {
+		t.Errorf("report: %v", got)
+	}
+}
