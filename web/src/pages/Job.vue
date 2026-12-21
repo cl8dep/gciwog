@@ -361,21 +361,40 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const performance = ref<PerformanceSubject[]>([]);
 const performanceError = ref('');
-// "performance" is GitLab's deprecated name for browser_performance.
-const performanceArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'browser_performance' || a.type === 'performance'));
+// "performance" is GitLab's deprecated name for browser_performance; a job may declare both.
+const performanceArtifacts = computed(() => j.value?.artifacts.filter((a) => a.type === 'browser_performance' || a.type === 'performance') ?? []);
+let performanceKey = '';
+let performanceJob: number | undefined;
+let performanceLoaded = false;
+// The artifact row can appear before its parsed report, so each job refresh retries until the report loads.
 watch(
-  () => [j.value?.id, performanceArtifact.value?.type, performanceArtifact.value?.size, performanceArtifact.value?.expire_at] as const,
-  async ([jid, type], _old, onCleanup) => {
+  () => [j.value, performanceArtifacts.value.map((a) => `${a.type}:${a.size}:${a.expire_at}`).join()] as const,
+  async ([job, sig], _old, onCleanup) => {
     let stale = false;
     onCleanup(() => (stale = true));
-    performance.value = [];
-    performanceError.value = '';
-    if (!jid || !type) return;
-    try {
-      const data = await get<PerformanceSubject[]>(`/jobs/${jid}/report/${type}`);
-      if (!stale) performance.value = data;
-    } catch (e) {
-      if (!stale && !(e instanceof HttpError && e.status === 404)) performanceError.value = e instanceof Error ? e.message : 'Could not load the report';
+    const key = `${job?.id}|${sig}`;
+    if (key !== performanceKey) {
+      performanceKey = key;
+      performanceLoaded = false;
+      if (!sig || job?.id !== performanceJob) performance.value = [];
+      performanceJob = job?.id;
+      performanceError.value = '';
+    } else if (performanceLoaded) return;
+    if (!job || !sig) return;
+    const results: PerformanceSubject[][] = [];
+    let error = '';
+    for (const a of performanceArtifacts.value) {
+      try {
+        results.push((await get<PerformanceSubject[] | null>(`/jobs/${job.id}/report/${a.type}`)) ?? []);
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 404)) error = e instanceof Error ? e.message : 'Could not load the report';
+      }
+    }
+    if (stale) return;
+    performanceError.value = error;
+    if (results.length) {
+      performance.value = results.flat();
+      performanceLoaded = !error && results.length === performanceArtifacts.value.length;
     }
   },
   { immediate: true },

@@ -15,4 +15,4 @@ export function bytes(n: number): string {
 export const pct = (covered: number, valid: number) => (valid ? Math.round((covered / valid) * 1000) / 10 : 0);
 
 // The plugin's overall score leads each subject.
-export const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
+export const scoreFirst = (s: PerformanceSubject) => [...(s.metrics ?? [])].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));

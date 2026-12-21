@@ -24,3 +24,7 @@ test('scoreFirst puts Total Score first and keeps the rest in order', () => {
   assert.deepEqual(scoreFirst(s).map((m) => m.name), ['Total Score', 'A', 'B']);
   assert.equal(s.metrics[0].name, 'A');
 });
+
+test('scoreFirst tolerates null metrics', () => {
+  assert.deepEqual(scoreFirst({ subject: '/', metrics: null as never }), []);
+});
