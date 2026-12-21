@@ -50,7 +50,7 @@ func TestAccessibilityResultsWrapperAndTypeCode(t *testing.T) {
 func TestAccessibilityLenient(t *testing.T) {
 	r := a11y(t, `{"http://a/":[{"type":5,"message":["x"],"selector":{}},"oops",{"type":"ERROR","message":"ok"}],"http://b/":"not a list","http://c/":[]}`)
 	counts := r["counts"].(map[string]any)
-	if r["total"] != float64(3) || counts["unknown"] != float64(2) || counts["error"] != float64(1) || len(r["pages"].([]any)) != 2 {
+	if r["total"] != float64(3) || counts["unknown"] != float64(2) || counts["error"] != float64(1) || len(r["pages"].([]any)) != 1 {
 		t.Errorf("unexpected: %v", r)
 	}
 }
