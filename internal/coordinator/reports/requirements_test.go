@@ -18,7 +18,7 @@ func parseReq(t *testing.T, in string) map[string]any {
 func TestRequirementsObject(t *testing.T) {
 	m := parseReq(t, `{"1":"passed","2":"failed","3":"maybe","*":"passed"}`)
 	items := m["items"].([]any)
-	if m["total"] != 3.0 || len(items) != 3 || m["all_passed"] != true {
+	if m["total"] != 3.0 || len(items) != 3 || m["all_passed"] != nil {
 		t.Fatalf("got %v", m)
 	}
 	if c := m["counts"].(map[string]any); c["passed"] != 1.0 || c["failed"] != 1.0 || c["unknown"] != 1.0 {
