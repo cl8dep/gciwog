@@ -56,7 +56,8 @@ func (loadPerformanceParser) Parse(r io.Reader) (any, error) {
 	})
 	out := LoadPerformance{Metrics: map[string]map[string]float64{}}
 	for _, n := range names {
-		stats := loadStats(root.Metrics[n])
+		stats, capped := loadStats(root.Metrics[n])
+		out.Truncated = out.Truncated || capped
 		if len(stats) == 0 {
 			continue
 		}
@@ -74,11 +75,14 @@ func (loadPerformanceParser) Parse(r io.Reader) (any, error) {
 	return out, nil
 }
 
+var builtinStats = map[string]bool{"avg": true, "min": true, "med": true, "max": true, "p(90)": true, "p(95)": true, "count": true, "rate": true, "value": true, "passes": true, "fails": true}
+
 // loadStats takes the numbers of one metric. The summary-export format keeps them flat, handleSummary nests them under "values".
-func loadStats(raw json.RawMessage) map[string]float64 {
+// The second result is true when the stat cap dropped some.
+func loadStats(raw json.RawMessage) (map[string]float64, bool) {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(raw, &m) != nil {
-		return nil
+		return nil, false
 	}
 	var nested map[string]json.RawMessage
 	if json.Unmarshal(m["values"], &nested) == nil {
@@ -88,17 +92,24 @@ func loadStats(raw json.RawMessage) map[string]float64 {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	// The stats the UI reads come first so the cap cannot drop them.
+	sort.Slice(keys, func(i, j int) bool {
+		bi, bj := builtinStats[keys[i]], builtinStats[keys[j]]
+		return bi != bj && bi || bi == bj && keys[i] < keys[j]
+	})
 	stats := map[string]float64{}
+	capped := false
 	for _, k := range keys {
-		var f float64
-		if json.Unmarshal(m[k], &f) != nil {
+		var f *float64 // null is not a measurement
+		if json.Unmarshal(m[k], &f) != nil || f == nil {
 			continue
 		}
-		if len(stats) == maxLoadStats {
-			break
+		key := truncate(k, maxLoadNameRunes)
+		if _, dup := stats[key]; dup || len(stats) == maxLoadStats {
+			capped = true
+			continue
 		}
-		stats[truncate(k, maxLoadNameRunes)] = f
+		stats[key] = *f
 	}
-	return stats
+	return stats, capped
 }
