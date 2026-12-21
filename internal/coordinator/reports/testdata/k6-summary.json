@@ -1,0 +1,14 @@
+{
+  "root_group": {"name": "", "path": "", "id": "d41d8cd98f00b204e9800998ecf8427e", "groups": {}, "checks": {"status is 200": {"name": "status is 200", "path": "::status is 200", "id": "6210a8cd14cd70477eba5c5e4cb3fb5f", "passes": 1190, "fails": 10}}},
+  "metrics": {
+    "http_reqs": {"count": 1200, "rate": 39.8, "thresholds": {}},
+    "http_req_failed": {"passes": 10, "fails": 1190, "value": 0.0083, "thresholds": {"rate<0.01": false}},
+    "http_req_duration": {"avg": 112.4, "min": 31.2, "med": 98.7, "max": 901.5, "p(90)": 187.3, "p(95)": 241.9, "thresholds": {"p(95)<500": false}},
+    "http_req_waiting": {"avg": 108.1, "min": 29.8, "med": 95.2, "max": 880.4, "p(90)": 181.0, "p(95)": 233.6},
+    "checks": {"passes": 1190, "fails": 10, "value": 0.9917},
+    "iterations": {"count": 1200, "rate": 39.8},
+    "vus": {"value": 10, "min": 10, "max": 10},
+    "data_received": {"count": 5342000, "rate": 177000},
+    "data_sent": {"count": 148000, "rate": 4900}
+  }
+}
