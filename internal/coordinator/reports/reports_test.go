@@ -93,7 +93,7 @@ func TestForUnknown(t *testing.T) {
 }
 
 func TestParserNames(t *testing.T) {
-	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning", "dependency_scanning", "secret_detection", "sast", "dast", "cyclonedx", "load_performance"} {
+	for _, name := range []string{"junit", "terraform", "browser_performance", "performance", "container_scanning", "dependency_scanning", "secret_detection", "sast", "dast", "cyclonedx", "load_performance", "accessibility"} {
 		p := For(name)
 		if p == nil {
 			t.Fatalf("For(%q) returned nil", name)
