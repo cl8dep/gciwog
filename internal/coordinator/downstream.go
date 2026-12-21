@@ -344,11 +344,19 @@ func (s *Server) readArtifactFile(p *pipeline.Pipeline, job, path string) ([]byt
 	if !ok {
 		return nil, fmt.Errorf("job %s has no artifacts", job)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	// Sized for a whole spool copy; ranged readers also time each request themselves.
+	const readTimeout = 10 * time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 	f0, size, err := s.artifacts.Open(ctx, id, "archive")
 	if err != nil {
 		return nil, err
+	}
+	timedOut := func(err error) error {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("reading the artifacts of %s timed out after %s", job, readTimeout)
+		}
+		return err
 	}
 	defer f0.Close()
 	// zip needs random access: a file or a ranged remote object reads in place, anything else is spooled.
@@ -361,20 +369,21 @@ func (s *Server) readArtifactFile(p *pipeline.Pipeline, job, path string) ([]byt
 		defer os.Remove(tmp.Name())
 		defer tmp.Close()
 		if size, err = io.Copy(tmp, f0); err != nil {
-			return nil, err
+			return nil, timedOut(err)
 		}
 		ra = tmp
 	}
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
-		return nil, err
+		return nil, timedOut(err)
 	}
 	f, err := zr.Open(strings.TrimPrefix(path, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("%s is not in the artifacts of %s", path, job)
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	return data, timedOut(err)
 }
 
 // autoRetry follows retry: the job failed for a listed reason (and exit code) and has attempts left.

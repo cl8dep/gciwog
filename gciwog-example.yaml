@@ -18,7 +18,8 @@ artifacts_dir: data/artifacts
 # Where artifacts are stored: "disk" (artifacts_dir above, the default) or "s3" (AWS S3, Cloudflare R2, Garage,
 # SeaweedFS, Ceph or any S3-compatible service). Logs always stay in the database.
 # Env: ARTIFACTS_BACKEND, ARTIFACTS_S3_ENDPOINT, ARTIFACTS_S3_BUCKET, ARTIFACTS_S3_PREFIX,
-# ARTIFACTS_S3_PATH_STYLE, AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY.
+# ARTIFACTS_S3_PATH_STYLE, AWS_REGION. Without access_key and secret_key in this file, the AWS SDK default chain
+# supplies credentials: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_PROFILE, instance roles.
 # gciwog refuses to start if the bucket does not exist or the credentials are rejected.
 # The key needs s3:PutObject, s3:GetObject and s3:DeleteObject on <prefix>/*, plus s3:ListBucket
 # (limited to the prefix) to delete a job's objects.
@@ -33,7 +34,7 @@ artifacts_dir: data/artifacts
 #     access_key: your-access-key
 #     secret_key: your-secret-key
 #
-# AWS S3 (credentials from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY when left out):
+# AWS S3 (credentials from the default chain when left out):
 # artifacts:
 #   backend: s3
 #   s3:

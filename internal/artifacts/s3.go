@@ -30,7 +30,7 @@ type S3Config struct {
 	Region    string
 	Bucket    string
 	Prefix    string
-	AccessKey string // empty falls back to the standard AWS environment variables
+	AccessKey string // empty uses the SDK default chain: AWS_* variables incl. AWS_SESSION_TOKEN, profile, instance role
 	SecretKey string
 	PathStyle bool // most self-hosted services need it
 }
@@ -181,7 +181,7 @@ func (s *S3) Open(ctx context.Context, job int64, typ string) (io.ReadCloser, in
 		}
 		return nil, 0, err
 	}
-	return &object{ctx: ctx, s: s, key: key, size: aws.ToInt64(h.ContentLength)}, aws.ToInt64(h.ContentLength), nil
+	return &object{ctx: ctx, s: s, key: key, etag: h.ETag, size: aws.ToInt64(h.ContentLength)}, aws.ToInt64(h.ContentLength), nil
 }
 
 // readAhead is the window fetched for a read that no earlier fetch covers.
@@ -194,6 +194,7 @@ type object struct {
 	ctx  context.Context
 	s    *S3
 	key  string
+	etag *string // every GET must match the version whose size was read
 	size int64
 	pos  int64
 
@@ -213,16 +214,24 @@ func (o *object) get(ctx context.Context, from, to int64) (io.ReadCloser, error)
 	if to >= 0 {
 		rng += strconv.FormatInt(to, 10)
 	}
-	out, err := o.s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &o.s.bucket, Key: &o.key, Range: &rng})
+	out, err := o.s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &o.s.bucket, Key: &o.key, Range: &rng, IfMatch: o.etag})
 	if err != nil {
+		if apiCode(err) == "PreconditionFailed" {
+			return nil, errors.New("artifact was replaced while it was being read")
+		}
 		return nil, err
 	}
 	return out.Body, nil
 }
 
+// fetchTimeout bounds one bounded ranged GET; open-ended streams follow the caller's context.
+const fetchTimeout = 2 * time.Minute
+
 func (o *object) fetch(off int64, n int) ([]byte, error) {
 	end := min(off+int64(n), o.size) - 1
-	body, err := o.get(o.ctx, off, end)
+	ctx, cancel := context.WithTimeout(o.ctx, fetchTimeout)
+	defer cancel()
+	body, err := o.get(ctx, off, end)
 	if err != nil {
 		return nil, err
 	}
@@ -279,6 +288,9 @@ func (o *object) Seek(off int64, whence int) (int64, error) {
 		off += o.pos
 	case io.SeekEnd:
 		off += o.size
+	case io.SeekStart:
+	default:
+		return 0, errors.New("invalid whence")
 	}
 	if off < 0 {
 		return 0, errors.New("negative seek position")
@@ -350,32 +362,44 @@ func (s *S3) DeleteJob(job int64) error {
 	return nil
 }
 
+// s3ConfigFrom decodes the artifacts.s3 block and fills the gaps from the environment.
+// Keys left out of the YAML stay empty, so the SDK's default chain (AWS_*, profile, instance role) supplies credentials.
+func s3ConfigFrom(block *yaml.Node) (S3Config, error) {
+	var c struct {
+		Endpoint  string `yaml:"endpoint"`
+		Region    string `yaml:"region"`
+		Bucket    string `yaml:"bucket"`
+		Prefix    string `yaml:"prefix"`
+		AccessKey string `yaml:"access_key"`
+		SecretKey string `yaml:"secret_key"`
+		PathStyle *bool  `yaml:"path_style"`
+	}
+	if err := DecodeStrict(block, &c); err != nil {
+		return S3Config{}, fmt.Errorf("artifacts.s3: %w", err)
+	}
+	first := func(val, env string) string {
+		if val != "" {
+			return val
+		}
+		return os.Getenv(env)
+	}
+	pathStyle, _ := strconv.ParseBool(os.Getenv("ARTIFACTS_S3_PATH_STYLE"))
+	if c.PathStyle != nil {
+		pathStyle = *c.PathStyle
+	}
+	return S3Config{
+		Endpoint: first(c.Endpoint, "ARTIFACTS_S3_ENDPOINT"), Region: first(c.Region, "AWS_REGION"),
+		Bucket: first(c.Bucket, "ARTIFACTS_S3_BUCKET"), Prefix: first(c.Prefix, "ARTIFACTS_S3_PREFIX"),
+		AccessKey: c.AccessKey, SecretKey: c.SecretKey, PathStyle: pathStyle,
+	}, nil
+}
+
 func init() {
 	Register("s3", func(_ string, block *yaml.Node) (Store, error) {
-		var c struct {
-			Endpoint  string `yaml:"endpoint"`
-			Region    string `yaml:"region"`
-			Bucket    string `yaml:"bucket"`
-			Prefix    string `yaml:"prefix"`
-			AccessKey string `yaml:"access_key"`
-			SecretKey string `yaml:"secret_key"`
-			PathStyle bool   `yaml:"path_style"`
+		cfg, err := s3ConfigFrom(block)
+		if err != nil {
+			return nil, err
 		}
-		if err := DecodeStrict(block, &c); err != nil {
-			return nil, fmt.Errorf("artifacts.s3: %w", err)
-		}
-		first := func(val, env string) string {
-			if val != "" {
-				return val
-			}
-			return os.Getenv(env)
-		}
-		pathStyle, _ := strconv.ParseBool(os.Getenv("ARTIFACTS_S3_PATH_STYLE"))
-		return NewS3(S3Config{
-			Endpoint: first(c.Endpoint, "ARTIFACTS_S3_ENDPOINT"), Region: first(c.Region, "AWS_REGION"),
-			Bucket: first(c.Bucket, "ARTIFACTS_S3_BUCKET"), Prefix: first(c.Prefix, "ARTIFACTS_S3_PREFIX"),
-			AccessKey: first(c.AccessKey, "AWS_ACCESS_KEY_ID"), SecretKey: first(c.SecretKey, "AWS_SECRET_ACCESS_KEY"),
-			PathStyle: c.PathStyle || pathStyle,
-		})
+		return NewS3(cfg)
 	})
 }

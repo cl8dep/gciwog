@@ -17,6 +17,7 @@ import (
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
+	"gopkg.in/yaml.v3"
 )
 
 func TestNewS3BucketCheck(t *testing.T) {
@@ -178,6 +179,17 @@ func countingS3(t *testing.T) (url string, bytesOut, gets *atomic.Int64) {
 	fake := gofakes3.New(mem).Server()
 	bytesOut, gets = new(atomic.Int64), new(atomic.Int64)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m := r.Header.Get("If-Match"); m != "" && r.Method == http.MethodGet { // gofakes3 ignores If-Match, so enforce it here
+			rec := httptest.NewRecorder()
+			head := r.Clone(r.Context())
+			head.Method = http.MethodHead
+			fake.ServeHTTP(rec, head)
+			if rec.Header().Get("ETag") != m {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				io.WriteString(w, `<?xml version="1.0"?><Error><Code>PreconditionFailed</Code><Message>changed</Message></Error>`)
+				return
+			}
+		}
 		if r.Method == http.MethodGet && strings.Count(r.URL.Path, "/") > 1 {
 			gets.Add(1)
 			w = &countWriter{ResponseWriter: w, n: bytesOut}
@@ -286,5 +298,99 @@ func TestNewS3RejectedCredentialsMessage(t *testing.T) {
 	want := "s3 credentials rejected (SignatureDoesNotMatch): The request signature we calculated does not match"
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
+	}
+}
+
+func s3Block(t *testing.T, doc string) *yaml.Node {
+	var n yaml.Node
+	if err := yaml.Unmarshal([]byte(doc), &n); err != nil {
+		t.Fatal(err)
+	}
+	return n.Content[0]
+}
+
+func TestS3ConfigFromEnvAndBlock(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "envkey")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "envsecret")
+	t.Setenv("ARTIFACTS_S3_PATH_STYLE", "true")
+	cfg, err := s3ConfigFrom(s3Block(t, "bucket: b\n"))
+	if err != nil || cfg.AccessKey != "" || cfg.SecretKey != "" || !cfg.PathStyle {
+		t.Errorf("no YAML keys: %+v, %v (keys must stay empty so the SDK chain reads the environment)", cfg, err)
+	}
+	cfg, _ = s3ConfigFrom(s3Block(t, "bucket: b\naccess_key: k\nsecret_key: s\npath_style: false\n"))
+	if cfg.AccessKey != "k" || cfg.SecretKey != "s" || cfg.PathStyle {
+		t.Errorf("YAML values: %+v (path_style: false must override the environment)", cfg)
+	}
+}
+
+func TestS3SessionTokenFromEnvironment(t *testing.T) {
+	tokens := make(chan string, 8)
+	mem := s3mem.New()
+	mem.CreateBucket("bkt")
+	fake := gofakes3.New(mem)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case tokens <- r.Header.Get("X-Amz-Security-Token"):
+		default:
+		}
+		fake.Server().ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	t.Setenv("AWS_ACCESS_KEY_ID", "envkey")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "envsecret")
+	t.Setenv("AWS_SESSION_TOKEN", "sess-token")
+	if _, err := New("s3", "", map[string]yaml.Node{"s3": *s3Block(t, "endpoint: "+ts.URL+"\nbucket: bkt\npath_style: true\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-tokens; got != "sess-token" {
+		t.Errorf("security token sent = %q, want the AWS_SESSION_TOKEN value", got)
+	}
+	if _, err := New("s3", "", map[string]yaml.Node{"s3": *s3Block(t, "endpoint: "+ts.URL+"\nbucket: bkt\npath_style: true\naccess_key: k\nsecret_key: s\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-tokens; got != "" {
+		t.Errorf("static keys sent a session token: %q", got)
+	}
+}
+
+func TestDiskTakesNoBlock(t *testing.T) {
+	if _, err := New("disk", t.TempDir(), map[string]yaml.Node{"disk": *s3Block(t, "dir: /x\n")}); err == nil {
+		t.Error("a disk block must be rejected")
+	}
+}
+
+func TestS3ReplacedObjectIsAnErrorNotMixedBytes(t *testing.T) {
+	url, _, _ := countingS3(t)
+	st, err := NewS3(S3Config{Endpoint: url, Bucket: "bkt", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	st.Put(ctx, 1, "archive", bytes.NewReader(bytes.Repeat([]byte("a"), 1<<20)))
+	r, _, err := st.Open(ctx, 1, "archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	st.Put(ctx, 1, "archive", bytes.NewReader(bytes.Repeat([]byte("b"), 1<<20)))
+	if n, err := r.(io.ReaderAt).ReadAt(make([]byte, 10), 100); err == nil {
+		t.Errorf("ReadAt after the object was replaced returned %d bytes and no error", n)
+	}
+	if _, err := io.ReadAll(r); err == nil {
+		t.Error("Read after the object was replaced should fail")
+	}
+}
+
+func TestS3SeekRejectsUnknownWhence(t *testing.T) {
+	url, _, _ := countingS3(t)
+	st, _ := NewS3(S3Config{Endpoint: url, Bucket: "bkt", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	st.Put(context.Background(), 1, "archive", strings.NewReader("abc"))
+	r, _, err := st.Open(context.Background(), 1, "archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if _, err := r.(io.Seeker).Seek(0, 7); err == nil {
+		t.Error("Seek with whence 7 should fail")
 	}
 }

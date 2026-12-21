@@ -175,14 +175,8 @@ func DecodeStrict(block *yaml.Node, v any) error {
 
 func init() {
 	Register("disk", func(dir string, block *yaml.Node) (Store, error) {
-		var c struct {
-			Dir string `yaml:"dir"` // overrides artifacts_dir
-		}
-		if err := DecodeStrict(block, &c); err != nil {
-			return nil, fmt.Errorf("artifacts.disk: %w", err)
-		}
-		if c.Dir != "" {
-			dir = c.Dir
+		if block != nil {
+			return nil, errors.New("artifacts.disk takes no settings, use artifacts_dir")
 		}
 		return Disk{Dir: dir}, nil
 	})
