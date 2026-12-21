@@ -364,11 +364,40 @@ const performance = ref<PerformanceSubject[]>([]);
 const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
 const loadPerf = ref<LoadPerformance | null>(null);
 const loadRows = computed(() => (loadPerf.value ? loadSummary(loadPerf.value) : []));
-const hasLoadPerf = computed(() => !!j.value?.artifacts.some((a) => a.type === 'load_performance'));
-// The report can be missing or unparsable even when the artifact exists; then nothing is shown.
-watch(hasLoadPerf, async (has) => {
-  loadPerf.value = has ? await get<LoadPerformance>(`/jobs/${id}/report/load_performance`).catch(() => null) : null;
-}, { immediate: true });
+const loadPerfError = ref('');
+const loadPerfSig = computed(() => {
+  const a = j.value?.artifacts.find((x) => x.type === 'load_performance');
+  return a ? `${a.size}:${a.expire_at}` : '';
+});
+let loadPerfKey = '';
+let loadPerfLoaded = false;
+// The artifact row can appear before its parsed report, so each job refresh retries until the report loads; a later failure keeps what is shown.
+watch(
+  () => [j.value, loadPerfSig.value] as const,
+  async ([job, sig], _old, onCleanup) => {
+    let stale = false;
+    onCleanup(() => (stale = true));
+    const key = `${job?.id}|${sig}`;
+    if (key !== loadPerfKey) {
+      if (!loadPerfKey.startsWith(`${job?.id}|`) || !sig) loadPerf.value = null;
+      loadPerfKey = key;
+      loadPerfLoaded = false;
+      loadPerfError.value = '';
+    } else if (loadPerfLoaded) return;
+    if (!job || !sig) return;
+    try {
+      const r = await get<LoadPerformance | null>(`/jobs/${job.id}/report/load_performance`);
+      if (stale) return;
+      loadPerf.value = r;
+      loadPerfLoaded = !!r;
+      loadPerfError.value = '';
+    } catch (e) {
+      if (stale) return;
+      loadPerfError.value = e instanceof HttpError && e.status === 404 ? '' : e instanceof Error ? e.message : 'Could not load the report';
+    }
+  },
+  { immediate: true },
+);
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -608,12 +637,14 @@ const logState = computed(() => {
                 </p>
               </div>
             </div>
-            <div v-if="loadRows.length" class="gl-detail-layout-sidebar-item">
+            <div v-if="loadPerf || loadPerfError" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Load performance</h2>
               <p v-for="r in loadRows" :key="r.label" class="gl-mb-0 gl-mt-2 gl-flex gl-justify-between gl-gap-3">
                 <span>{{ r.label }}</span> <strong>{{ r.value }}</strong>
               </p>
+              <p v-if="loadPerf && !loadRows.length" class="gl-mb-0 gl-mt-2 gl-text-subtle">No standard k6 metrics in this report</p>
               <p v-if="loadPerf?.truncated" class="gl-mb-0 gl-mt-2 gl-text-subtle">Report truncated</p>
+              <p v-if="loadPerfError" class="gl-mb-0 gl-mt-2 gl-text-danger">{{ loadPerfError }}</p>
             </div>
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">
