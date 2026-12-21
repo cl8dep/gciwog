@@ -265,7 +265,7 @@ func newServerWithLogin(t *testing.T, dbPath string, f *fakeForge, login forge.L
 	a := auth.New(logins, st, admins, "http://ci")
 	opts := coordinator.Options{PublicURL: "http://ci", ArtifactsDir: artifactsDir, Forges: map[string]forge.Forge{"fake": f}, Store: st}
 	opts.Artifacts = artifactStore
-	if os.Getenv("GCIWOG_TEST_ARTIFACTS") == "s3" { // run the whole suite against S3: a real endpoint if given, else the in-process fake
+	if artifactStore == nil && os.Getenv("GCIWOG_TEST_ARTIFACTS") == "s3" { // run the whole suite against S3: a real endpoint if given, else the in-process fake
 		cfg := artifacts.S3Config{Endpoint: os.Getenv("GCIWOG_TEST_S3_ENDPOINT"), Region: "us-east-1", Bucket: "test-bucket", Prefix: t.Name(), AccessKey: "minioadmin", SecretKey: "minioadmin", PathStyle: true}
 		if cfg.Endpoint == "" {
 			cfg.Endpoint = fakeS3(t, cfg.Bucket)
