@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import SbomComponents from '../components/SbomComponents.vue';
 import { HttpError, get, post, type JobDetail, type LoadPerformance, type PerformanceSubject, type Trace } from '../api.ts';
+import { scoreFirst } from '../artifacts.ts';
 import { confirmPlay } from '../confirm.ts';
 import { loadSummary } from '../loadPerformance.ts';
 import Alert from '../components/Alert.vue';
@@ -382,8 +383,6 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const sbom = computed(() => j.value?.artifacts.find((a) => a.type === 'cyclonedx'));
 const performance = ref<PerformanceSubject[]>([]);
-// The plugin's overall score leads each subject.
-const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
 const loadPerf = ref<LoadPerformance | null>(null);
 const loadRows = computed(() => (loadPerf.value ? loadSummary(loadPerf.value) : []));
 const loadPerfError = ref('');
@@ -416,6 +415,26 @@ watch(
     } catch (e) {
       if (stale) return;
       loadPerfError.value = e instanceof HttpError && e.status === 404 ? '' : e instanceof Error ? e.message : 'Could not load the report';
+    }
+  },
+  { immediate: true },
+);
+const performanceError = ref('');
+// "performance" is GitLab's deprecated name for browser_performance.
+const performanceArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'browser_performance' || a.type === 'performance'));
+watch(
+  () => [j.value?.id, performanceArtifact.value?.type, performanceArtifact.value?.size, performanceArtifact.value?.expire_at] as const,
+  async ([jid, type], _old, onCleanup) => {
+    let stale = false;
+    onCleanup(() => (stale = true));
+    performance.value = [];
+    performanceError.value = '';
+    if (!jid || !type) return;
+    try {
+      const data = await get<PerformanceSubject[]>(`/jobs/${jid}/report/${type}`);
+      if (!stale) performance.value = data;
+    } catch (e) {
+      if (!stale && !(e instanceof HttpError && e.status === 404)) performanceError.value = e instanceof Error ? e.message : 'Could not load the report';
     }
   },
   { immediate: true },
@@ -651,8 +670,9 @@ const logState = computed(() => {
               </ul>
             </div>
             <SbomComponents v-if="sbom" :job-id="j.id" :stamp="`${sbom.size}${sbom.expire_at ?? ''}`" />
-            <div v-if="performance.length" class="gl-detail-layout-sidebar-item">
+            <div v-if="performance.length || performanceError" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
+              <p v-if="performanceError" class="gl-mb-0 gl-mt-3 gl-text-danger">{{ performanceError }}</p>
               <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
                 <p class="gl-mb-1 gl-break-all gl-text-subtle">{{ s.subject }}</p>
                 <p v-for="m in scoreFirst(s)" :key="m.name" class="gl-mb-0 gl-flex gl-justify-between gl-gap-3" :title="m.desiredSize ? `${m.desiredSize} is better` : undefined">

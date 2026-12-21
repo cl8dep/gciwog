@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, kind, pct } from './artifacts.ts';
+import { bytes, kind, pct, scoreFirst } from './artifacts.ts';
 
 test('kind', () => {
   assert.equal(kind('archive'), 'Archive');
@@ -17,4 +17,10 @@ test('bytes', () => {
 test('pct', () => {
   assert.equal(pct(1, 3), 33.3);
   assert.equal(pct(0, 0), 0);
+});
+
+test('scoreFirst puts Total Score first and keeps the rest in order', () => {
+  const s = { subject: '/', metrics: [{ name: 'A', value: 1 }, { name: 'Total Score', value: 72 }, { name: 'B', value: '2' }] };
+  assert.deepEqual(scoreFirst(s).map((m) => m.name), ['Total Score', 'A', 'B']);
+  assert.equal(s.metrics[0].name, 'A');
 });
