@@ -14,10 +14,7 @@ type accessibilityParser struct{}
 
 func (accessibilityParser) Name() string { return "accessibility" }
 
-const (
-	maxAccessibilityIssues = 500
-	maxAccessibilityPages  = 200
-)
+const maxAccessibilityIssues = 500
 
 type A11yIssue struct {
 	Code     string `json:"code,omitempty"`
@@ -29,9 +26,8 @@ type A11yIssue struct {
 }
 
 type A11yPage struct {
-	URL    string         `json:"url"`
-	Counts map[string]int `json:"counts"`
-	Issues []A11yIssue    `json:"issues"`
+	URL    string      `json:"url"`
+	Issues []A11yIssue `json:"issues"`
 }
 
 // issueType normalizes pa11y's type, falling back to its typeCode (1 error, 2 warning, 3 notice).
@@ -73,11 +69,17 @@ func (accessibilityParser) Parse(r io.Reader) (any, error) {
 		Selector lenient         `json:"selector"`
 		Runner   lenient         `json:"runner"`
 	}
-	total, kept := 0, 0
+	total := 0
 	counts := map[string]int{}
-	pages := []A11yPage{}
+	// Worst issues win the cap: one bucket per type, each filled up to the cap, merged in severity order below.
+	type keptIssue struct {
+		url   string
+		issue A11yIssue
+	}
+	order := []string{"error", "warning", "notice", "unknown"}
+	buckets := map[string][]keptIssue{}
 	readIssues := func(dec *json.Decoder, url string) error {
-		pg := A11yPage{URL: truncate(url, 500), Counts: map[string]int{}, Issues: []A11yIssue{}}
+		url = truncate(url, 500)
 		for dec.More() {
 			var v issue
 			if err := dec.Decode(&v); err != nil {
@@ -91,24 +93,16 @@ func (accessibilityParser) Parse(r io.Reader) (any, error) {
 			typ := issueType(v.Type, v.TypeCode)
 			total++
 			counts[typ]++
-			pg.Counts[typ]++
-			if kept >= maxAccessibilityIssues {
+			if len(buckets[typ]) >= maxAccessibilityIssues {
 				continue
 			}
-			kept++
-			pg.Issues = append(pg.Issues, A11yIssue{
+			buckets[typ] = append(buckets[typ], keptIssue{url, A11yIssue{
 				Code: truncate(string(v.Code), 300), Type: typ, Message: truncate(string(v.Message), 500),
 				Context: truncate(string(v.Context), 300), Selector: truncate(string(v.Selector), 300), Runner: truncate(string(v.Runner), 40),
-			})
+			}})
 		}
-		if _, err := dec.Token(); err != nil {
-			return err
-		}
-		// Pages without a kept issue are bounded too, so the list cannot grow with the input.
-		if len(pg.Issues) > 0 || len(pages) < maxAccessibilityPages {
-			pages = append(pages, pg)
-		}
-		return nil
+		_, err := dec.Token()
+		return err
 	}
 	var readURLs func(dec *json.Decoder, top bool) error
 	readURLs = func(dec *json.Decoder, top bool) error {
@@ -159,6 +153,24 @@ func (accessibilityParser) Parse(r io.Reader) (any, error) {
 		}
 	default:
 		return nil, errors.New("unexpected JSON structure")
+	}
+	pages := []A11yPage{}
+	index := map[string]int{}
+	kept := 0
+	for _, typ := range order {
+		for _, k := range buckets[typ] {
+			if kept == maxAccessibilityIssues {
+				break
+			}
+			kept++
+			i, ok := index[k.url]
+			if !ok {
+				i = len(pages)
+				index[k.url] = i
+				pages = append(pages, A11yPage{URL: k.url, Issues: []A11yIssue{}})
+			}
+			pages[i].Issues = append(pages[i].Issues, k.issue)
+		}
 	}
 	b, err := json.Marshal(struct {
 		Total     int            `json:"total"`
