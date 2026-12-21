@@ -194,24 +194,9 @@ func main() {
 	}
 	go a.ExpireSessions()
 	opts := coordinator.Options{PublicURL: publicURL, ArtifactsDir: cfg.ArtifactsDir, Forges: forges, Store: st}
-	switch backend := first(cfg.Artifacts.Backend, "ARTIFACTS_BACKEND"); backend {
-	case "", "disk":
-	case "s3":
-		s3 := cfg.Artifacts.S3
-		pathStyle, _ := strconv.ParseBool(os.Getenv("ARTIFACTS_S3_PATH_STYLE"))
-		store, err := artifacts.NewS3(artifacts.S3Config{
-			Endpoint: first(s3.Endpoint, "ARTIFACTS_S3_ENDPOINT"), Region: first(s3.Region, "AWS_REGION"),
-			Bucket: first(s3.Bucket, "ARTIFACTS_S3_BUCKET"), Prefix: first(s3.Prefix, "ARTIFACTS_S3_PREFIX"),
-			AccessKey: first(s3.AccessKey, "AWS_ACCESS_KEY_ID"), SecretKey: first(s3.SecretKey, "AWS_SECRET_ACCESS_KEY"),
-			PathStyle: s3.PathStyle || pathStyle,
-		})
-		if err != nil {
-			log.Fatal(err)
-		}
-		opts.Artifacts = store
-		slog.Info("artifacts are stored in S3-compatible object storage")
-	default:
-		log.Fatalf("artifacts backend must be disk or s3, not %q", backend)
+	opts.Artifacts, err = artifacts.New(first(cfg.Artifacts.Backend, "ARTIFACTS_BACKEND"), cfg.ArtifactsDir, cfg.Artifacts.Blocks)
+	if err != nil {
+		log.Fatal(err)
 	}
 	if a.Enabled() {
 		opts.CanRead = a.CanRead

@@ -9,8 +9,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
+	"gciwog/internal/artifacts"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,16 +30,9 @@ type config struct {
 	// SecretKeyFile holds the same key in a file, so it can live outside this config.
 	SecretKeyFile string `yaml:"secret_key_file"`
 	Artifacts     struct {
-		Backend string `yaml:"backend"` // disk (artifacts_dir) or s3; default: disk
-		S3      struct {
-			Endpoint  string `yaml:"endpoint"`
-			Region    string `yaml:"region"`
-			Bucket    string `yaml:"bucket"`
-			Prefix    string `yaml:"prefix"`
-			AccessKey string `yaml:"access_key"`
-			SecretKey string `yaml:"secret_key"`
-			PathStyle bool   `yaml:"path_style"`
-		} `yaml:"s3"`
+		Backend string `yaml:"backend"` // a registered engine id; default: disk
+		// Each engine's settings sit under its id and are decoded by the engine itself.
+		Blocks map[string]yaml.Node `yaml:",inline"`
 	} `yaml:"artifacts"`
 	Logging struct {
 		Level string `yaml:"level"` // debug, info, warn, error; default: info
@@ -117,8 +112,13 @@ func loadConfig(path string, explicit bool) (config, error) {
 	if c.ArtifactsDir == "" {
 		return c, fmt.Errorf("%s: artifacts_dir must not be empty", path)
 	}
-	if b := c.Artifacts.Backend; b != "" && b != "disk" && b != "s3" {
-		return c, fmt.Errorf("%s: artifacts.backend must be disk or s3, not %q", path, b)
+	if b := c.Artifacts.Backend; b != "" && !slices.Contains(artifacts.IDs(), b) {
+		return c, fmt.Errorf("%s: artifacts.backend %q is unknown, registered: %s", path, b, strings.Join(artifacts.IDs(), ", "))
+	}
+	for id := range c.Artifacts.Blocks {
+		if !slices.Contains(artifacts.IDs(), id) {
+			return c, fmt.Errorf("%s: unknown key artifacts.%s, backends: %s", path, id, strings.Join(artifacts.IDs(), ", "))
+		}
 	}
 	if c.Retention.RunnerLogDays < 0 {
 		return c, fmt.Errorf("%s: retention.runner_log_days must be 0 (keep forever) or more", path)

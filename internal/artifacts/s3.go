@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/url"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	"gopkg.in/yaml.v3"
 )
 
 // S3Config selects an S3-compatible bucket (AWS S3, Cloudflare R2, Garage, SeaweedFS).
@@ -235,4 +237,34 @@ func (s *S3) DeleteJob(job int64) error {
 		}
 	}
 	return nil
+}
+
+func init() {
+	Register("s3", func(_ string, block *yaml.Node) (Store, error) {
+		var c struct {
+			Endpoint  string `yaml:"endpoint"`
+			Region    string `yaml:"region"`
+			Bucket    string `yaml:"bucket"`
+			Prefix    string `yaml:"prefix"`
+			AccessKey string `yaml:"access_key"`
+			SecretKey string `yaml:"secret_key"`
+			PathStyle bool   `yaml:"path_style"`
+		}
+		if err := DecodeStrict(block, &c); err != nil {
+			return nil, fmt.Errorf("artifacts.s3: %w", err)
+		}
+		first := func(val, env string) string {
+			if val != "" {
+				return val
+			}
+			return os.Getenv(env)
+		}
+		pathStyle, _ := strconv.ParseBool(os.Getenv("ARTIFACTS_S3_PATH_STYLE"))
+		return NewS3(S3Config{
+			Endpoint: first(c.Endpoint, "ARTIFACTS_S3_ENDPOINT"), Region: first(c.Region, "AWS_REGION"),
+			Bucket: first(c.Bucket, "ARTIFACTS_S3_BUCKET"), Prefix: first(c.Prefix, "ARTIFACTS_S3_PREFIX"),
+			AccessKey: first(c.AccessKey, "AWS_ACCESS_KEY_ID"), SecretKey: first(c.SecretKey, "AWS_SECRET_ACCESS_KEY"),
+			PathStyle: c.PathStyle || pathStyle,
+		})
+	})
 }

@@ -38,6 +38,7 @@ func TestLoadConfig(t *testing.T) {
 	for body, want := range map[string]string{
 		"retention:\n  log_days: 7\n":         "field log_days not found",
 		"retention:\n  runner_log_days: -1\n": "runner_log_days",
+		"artifacts:\n  backendd: s3\n":        "unknown key artifacts.backendd",
 		"artifacts:\n  backend: ftp\n":        "artifacts.backend",
 	} {
 		if _, err := loadConfig(write(body), true); err == nil || !strings.Contains(err.Error(), want) {
