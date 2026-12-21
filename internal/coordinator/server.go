@@ -43,6 +43,7 @@ type Server struct {
 	signer    *rsa.PrivateKey // signs jobs' ID tokens; nil without secret_key
 	kid       string
 	artifacts artifacts.Store
+	jobLocks  sync.Map // job id -> *sync.Mutex, serializes uploads with expiry of one job
 	forges    map[string]forge.Forge
 	canRead   func(forge, login, repo string) bool
 	store     *store.Store
@@ -266,20 +267,26 @@ func (s *Server) ExpireLogs(cutoff time.Time) error {
 		s.mu.Unlock()
 		return err
 	}
-	var withFiles []*pipeline.Job
 	for _, id := range ids {
 		if j := s.jobs[id]; j != nil {
 			j.Trace, j.LogExpired = nil, true
-			if j.Artifacts != nil {
-				withFiles = append(withFiles, j)
-			}
+		}
+	}
+	// Every expired job that still lists artifacts, so a delete that failed before is retried by the next sweep.
+	var withFiles []*pipeline.Job
+	for _, j := range s.jobs {
+		if j.LogExpired && len(j.Artifacts) > 0 {
+			withFiles = append(withFiles, j)
 		}
 	}
 	s.mu.Unlock()
 	// Object storage may be remote, so its calls run without the lock.
 	var gone []*pipeline.Job
 	for _, j := range withFiles {
-		if err := s.artifacts.DeleteJob(j.ID); err != nil {
+		unlock := s.lockJobArtifacts(j.ID)
+		err := s.artifacts.DeleteJob(j.ID)
+		unlock()
+		if err != nil {
 			slog.Info(fmt.Sprintf("job %d: deleting artifacts: %v", j.ID, err))
 			continue
 		}

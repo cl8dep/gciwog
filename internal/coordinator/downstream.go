@@ -351,8 +351,8 @@ func (s *Server) readArtifactFile(p *pipeline.Pipeline, job, path string) ([]byt
 		return nil, err
 	}
 	defer f0.Close()
-	// zip needs random access; spool anything that is not a local file, so a remote object is fetched once.
-	ra, ok := f0.(*os.File)
+	// zip needs random access: a file or a ranged remote object reads in place, anything else is spooled.
+	ra, ok := f0.(io.ReaderAt)
 	if !ok {
 		tmp, err := os.CreateTemp("", "gciwog-archive-*")
 		if err != nil {

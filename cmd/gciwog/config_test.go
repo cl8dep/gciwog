@@ -36,10 +36,12 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for body, want := range map[string]string{
-		"retention:\n  log_days: 7\n":         "field log_days not found",
-		"retention:\n  runner_log_days: -1\n": "runner_log_days",
-		"artifacts:\n  backendd: s3\n":        "unknown key artifacts.backendd",
-		"artifacts:\n  backend: ftp\n":        "artifacts.backend",
+		"retention:\n  log_days: 7\n":             "field log_days not found",
+		"retention:\n  runner_log_days: -1\n":     "runner_log_days",
+		"artifacts:\n  s3: {bucket: b}\n":         `artifacts.s3 is set but the backend is "disk"`,
+		"artifacts:\n  backend: s3\n  disk: {}\n": `artifacts.disk is set but the backend is "s3"`,
+		"artifacts:\n  backendd: s3\n":            "unknown key artifacts.backendd",
+		"artifacts:\n  backend: ftp\n":            "artifacts.backend",
 	} {
 		if _, err := loadConfig(write(body), true); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want error containing %q", body, err, want)

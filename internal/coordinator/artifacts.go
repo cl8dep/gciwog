@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"gciwog/internal/artifacts"
@@ -75,9 +76,11 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		if a.Filename == "." || a.Filename == "/" {
 			a.Filename = a.Type
 		}
+		unlock := s.lockJobArtifacts(j.ID)
 		// The reader fails past the limit, which aborts the write and keeps any earlier object of this type.
 		a.Size, err = s.artifacts.Put(r.Context(), j.ID, a.Type, &limitedReader{r: part, left: maxArtifactSize}) // one object per type; the name is kept in the record
 		if err != nil {
+			unlock()
 			if errors.As(err, new(*http.MaxBytesError)) {
 				http.Error(w, "413 Request Entity Too Large", http.StatusRequestEntityTooLarge)
 				return
@@ -98,6 +101,7 @@ func (s *Server) artifactsAPI(rt gin.IRouter) {
 		jobID := j.ID
 		s.save(j)
 		s.mu.Unlock()
+		unlock()
 		slog.Info(fmt.Sprintf("job %d (%s): artifact %s %s, %d bytes", jobID, j.Name, a.Type, a.Filename, a.Size))
 
 		if p := reports.For(a.Type); p != nil {
@@ -201,37 +205,46 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// ExpireArtifacts deletes artifacts past their expire_in. Store calls run without the lock, as they may be remote.
+// ExpireArtifacts deletes artifacts past their expire_in. Store calls run without the main lock, as they may be remote.
 func (s *Server) ExpireArtifacts(now time.Time) {
 	type ref struct {
 		job *pipeline.Job
-		typ string
+		a   pipeline.Artifact
 	}
 	var due []ref
 	s.mu.Lock()
 	for _, j := range s.jobs {
 		for _, a := range j.Artifacts {
 			if !a.ExpireAt.IsZero() && !a.ExpireAt.After(now) {
-				due = append(due, ref{j, a.Type})
+				due = append(due, ref{j, a})
 			}
 		}
 	}
 	s.mu.Unlock()
-	deleted := map[*pipeline.Job][]string{}
 	for _, d := range due {
-		if err := s.artifacts.Delete(d.job.ID, d.typ); err != nil {
-			slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", d.job.ID, d.typ, err))
-			continue
+		unlock := s.lockJobArtifacts(d.job.ID)
+		// A re-upload since the scan replaced the record: leave it and its object alone.
+		s.mu.Lock()
+		current := slices.ContainsFunc(d.job.Artifacts, func(a pipeline.Artifact) bool { return a == d.a })
+		s.mu.Unlock()
+		if current {
+			if err := s.artifacts.Delete(d.job.ID, d.a.Type); err != nil {
+				slog.Info(fmt.Sprintf("job %d: deleting artifact %s: %v", d.job.ID, d.a.Type, err))
+			} else {
+				s.mu.Lock()
+				d.job.Artifacts = slices.DeleteFunc(d.job.Artifacts, func(a pipeline.Artifact) bool { return a == d.a })
+				s.save(d.job)
+				s.mu.Unlock()
+			}
 		}
-		deleted[d.job] = append(deleted[d.job], d.typ)
+		unlock()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for j, types := range deleted {
-		n := len(j.Artifacts)
-		j.Artifacts = slices.DeleteFunc(j.Artifacts, func(a pipeline.Artifact) bool { return slices.Contains(types, a.Type) })
-		if len(j.Artifacts) != n {
-			s.save(j)
-		}
-	}
+}
+
+// lockJobArtifacts serializes the object writes and deletes of one job, so expiry never removes a fresh upload.
+// ponytail: locks are never freed; one mutex per job that ever stored artifacts.
+func (s *Server) lockJobArtifacts(id int64) (unlock func()) {
+	m, _ := s.jobLocks.LoadOrStore(id, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	return m.(*sync.Mutex).Unlock
 }

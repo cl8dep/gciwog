@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/johannesboyne/gofakes3"
@@ -167,5 +168,123 @@ func TestS3LargeObject(t *testing.T) {
 	}
 	if _, _, err := st.Open(ctx, 9, "big"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("aborted upload left an object: %v", err)
+	}
+}
+
+// countingS3 serves an in-process S3 and counts the object bytes and GETs it sends.
+func countingS3(t *testing.T) (url string, bytesOut, gets *atomic.Int64) {
+	mem := s3mem.New()
+	mem.CreateBucket("bkt")
+	fake := gofakes3.New(mem).Server()
+	bytesOut, gets = new(atomic.Int64), new(atomic.Int64)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Count(r.URL.Path, "/") > 1 {
+			gets.Add(1)
+			w = &countWriter{ResponseWriter: w, n: bytesOut}
+		}
+		fake.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	return ts.URL, bytesOut, gets
+}
+
+type countWriter struct {
+	http.ResponseWriter
+	n *atomic.Int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	c.n.Add(int64(len(p)))
+	return c.ResponseWriter.Write(p)
+}
+
+func TestS3ZipReadFetchesLittle(t *testing.T) {
+	url, sent, _ := countingS3(t)
+	st, err := NewS3(S3Config{Endpoint: url, Bucket: "bkt", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var zipped bytes.Buffer
+	zw := zip.NewWriter(&zipped)
+	w, _ := zw.Create("a.txt")
+	io.WriteString(w, "hello")
+	big, _ := zw.CreateHeader(&zip.FileHeader{Name: "big.bin", Method: zip.Store})
+	junk := make([]byte, 8<<20)
+	rand.Read(junk)
+	big.Write(junk)
+	zw.Close()
+	if _, err := st.Put(context.Background(), 1, "archive", bytes.NewReader(zipped.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	sent.Store(0)
+	r, size, err := st.Open(context.Background(), 1, "archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	zr, err := zip.NewReader(r.(io.ReaderAt), size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := zr.Open("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(f); string(b) != "hello" {
+		t.Errorf("entry = %q", b)
+	}
+	if n := sent.Load(); n > size/10 {
+		t.Errorf("reading one small entry transferred %d of %d bytes", n, size)
+	}
+}
+
+func TestS3ServeContentCostsOneGet(t *testing.T) {
+	url, _, gets := countingS3(t)
+	st, err := NewS3(S3Config{Endpoint: url, Bucket: "bkt", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("ab"), 300<<10) // 600 KiB, more than one read-ahead window
+	st.Put(context.Background(), 1, "archive", bytes.NewReader(data))
+	gets.Store(0)
+	r, _, err := st.Open(context.Background(), 1, "archive")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	// What http.ServeContent does for a file without an extension: sniff 512 bytes, rewind, copy everything.
+	head := make([]byte, 512)
+	io.ReadFull(r, head)
+	r.(io.Seeker).Seek(0, io.SeekStart)
+	got, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("read back differs: %d bytes, %v", len(got), err)
+	}
+	if n := gets.Load(); n > 2 {
+		t.Errorf("sniff and copy used %d GETs, want at most 2", n)
+	}
+	// A small forward seek skips on the open stream instead of reopening it.
+	gets.Store(0)
+	r.(io.Seeker).Seek(0, io.SeekStart)
+	io.CopyN(io.Discard, r, 70<<10) // into the stream
+	r.(io.Seeker).Seek(10<<10, io.SeekCurrent)
+	if _, err := io.ReadFull(r, head); err != nil || !bytes.Equal(head, data[80<<10:80<<10+512]) {
+		t.Errorf("read after a forward seek: %v", err)
+	}
+	if n := gets.Load(); n > 1 {
+		t.Errorf("forward seek used %d GETs, want 1 (the stream was open)", n)
+	}
+}
+
+func TestNewS3RejectedCredentialsMessage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		io.WriteString(w, `<?xml version="1.0"?><Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match</Message><RequestId>R1</RequestId></Error>`)
+	}))
+	defer ts.Close()
+	_, err := NewS3(S3Config{Endpoint: ts.URL, Bucket: "bkt", AccessKey: "k", SecretKey: "topsecret", PathStyle: true})
+	want := "s3 credentials rejected (SignatureDoesNotMatch): The request signature we calculated does not match"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %q", err, want)
 	}
 }

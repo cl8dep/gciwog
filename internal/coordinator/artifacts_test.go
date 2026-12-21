@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -161,5 +162,126 @@ func TestArtifactUploadWhenStorageRejects(t *testing.T) {
 	resp := r.do("POST", "/api/v4/jobs/"+itoa(j.ID)+"/artifacts", j.Token, body.Bytes(), map[string]string{"Content-Type": mw.FormDataContentType()})
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("upload with rejected credentials: %d", resp.StatusCode)
+	}
+}
+
+type jobEnv struct {
+	t   *testing.T
+	srv *coordinator.Server
+	ts  *httptest.Server
+	r   runner
+	j   *takenJob
+}
+
+// startJob runs one job on a server that keeps artifacts in store.
+func startJob(t *testing.T, store artifacts.Store) *jobEnv {
+	artifactStore = store
+	t.Cleanup(func() { artifactStore = nil })
+	f := &fakeForge{config: "make:\n  script: [m]\n  artifacts: {paths: [a.txt]}\n"}
+	srv, ts := newServer(t, filepath.Join(t.TempDir(), "ci.db"), f)
+	r := runner{t, ts.URL, newRunner(t, srv, nil, true)}
+	r.do("POST", "/hooks/fake", "", nil, nil)
+	waitReady(t, srv, 1)
+	j := r.take()
+	if j == nil {
+		t.Fatal("no job")
+	}
+	return &jobEnv{t, srv, ts, r, j}
+}
+
+func (e *jobEnv) put(typ string, content []byte) int {
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("file", "f.bin")
+	fw.Write(content)
+	mw.Close()
+	return e.r.do("POST", "/api/v4/jobs/"+itoa(e.j.ID)+"/artifacts?artifact_type="+typ+"&expire_in=1+hour", e.j.Token, body.Bytes(), map[string]string{"Content-Type": mw.FormDataContentType()}).StatusCode
+}
+
+// hookStore runs hooks around the real store's deletes.
+type hookStore struct {
+	artifacts.Store
+	beforeDelete    func()
+	failDeleteJobs  int
+	deleteJobCalled int
+}
+
+func (h *hookStore) Delete(job int64, typ string) error {
+	if h.beforeDelete != nil {
+		h.beforeDelete()
+	}
+	return h.Store.Delete(job, typ)
+}
+
+func (h *hookStore) DeleteJob(job int64) error {
+	h.deleteJobCalled++
+	if h.failDeleteJobs > 0 {
+		h.failDeleteJobs--
+		return errors.New("storage unavailable")
+	}
+	return h.Store.DeleteJob(job)
+}
+
+func TestExpireLogsRetriesFailedArtifactDeletes(t *testing.T) {
+	disk := artifacts.Disk{Dir: t.TempDir()}
+	h := &hookStore{Store: disk, failDeleteJobs: 1}
+	e := startJob(t, h)
+	if c := e.put("archive", []byte("data")); c != http.StatusCreated {
+		t.Fatalf("upload: %d", c)
+	}
+	e.r.finish(e.j, "success")
+	cutoff := time.Now().Add(time.Hour)
+	e.srv.ExpireLogs(cutoff)
+	if _, _, err := disk.Open(context.Background(), e.j.ID, "archive"); err != nil {
+		t.Fatalf("the failed delete should leave the object: %v", err)
+	}
+	e.srv.ExpireLogs(cutoff) // the logs are already expired; the sweep must still retry the objects
+	if _, _, err := disk.Open(context.Background(), e.j.ID, "archive"); err == nil {
+		t.Error("the retry should delete the object")
+	}
+	e.srv.ExpireLogs(cutoff)
+	if h.deleteJobCalled != 2 {
+		t.Errorf("DeleteJob called %d times, want 2 (a job without artifacts is not retried)", h.deleteJobCalled)
+	}
+}
+
+func TestExpireArtifactsKeepsAReupload(t *testing.T) {
+	disk := artifacts.Disk{Dir: t.TempDir()}
+	h := &hookStore{Store: disk}
+	e := startJob(t, h)
+	if c := e.put("archive", []byte("old")); c != http.StatusCreated {
+		t.Fatalf("upload: %d", c)
+	}
+	uploaded := make(chan int, 1)
+	h.beforeDelete = func() { // a re-upload arrives while the expiry deletes the old one
+		h.beforeDelete = nil
+		go func() { uploaded <- e.put("archive", []byte("fresh")) }()
+		time.Sleep(200 * time.Millisecond)
+	}
+	e.srv.ExpireArtifacts(time.Now().Add(2 * time.Hour))
+	if c := <-uploaded; c != http.StatusCreated {
+		t.Fatalf("re-upload: %d", c)
+	}
+	if got := get(t, e.ts.URL+"/api/v1/jobs/"+itoa(e.j.ID)+"/artifacts/archive"); got != "fresh" {
+		t.Errorf("download after expiry and re-upload = %q, want the fresh upload", got)
+	}
+}
+
+func TestOversizeUploadAbortsMultipartOnS3(t *testing.T) {
+	url := fakeS3(t, "test-bucket")
+	st, err := artifacts.NewS3(artifacts.S3Config{Endpoint: url, Bucket: "test-bucket", AccessKey: "k", SecretKey: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := startJob(t, st)
+	defer coordinator.SetMaxArtifactSize(17 << 20)() // just above one 16 MiB part
+	if c := e.put("archive", bytes.Repeat([]byte("x"), 20<<20)); c != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize upload: %d", c)
+	}
+	if got := get(t, url+"/test-bucket?uploads"); strings.Contains(got, "<UploadId>") {
+		t.Errorf("incomplete multipart upload remains: %s", got)
+	}
+	if _, _, err := st.Open(context.Background(), e.j.ID, "archive"); err == nil {
+		t.Error("the refused upload left an object")
 	}
 }

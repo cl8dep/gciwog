@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -51,6 +52,14 @@ func apiCode(err error) string {
 		return ae.ErrorCode()
 	}
 	return ""
+}
+
+func apiMessage(err error) string {
+	var ae smithy.APIError
+	if errors.As(err, &ae) {
+		return ae.ErrorMessage()
+	}
+	return err.Error()
 }
 
 // NewS3 connects and checks that the bucket is reachable, so a bad setup fails at startup.
@@ -103,6 +112,10 @@ func NewS3(cfg S3Config) (*S3, error) {
 		slog.Warn(fmt.Sprintf("s3 bucket %q check skipped: the key may not list the bucket", cfg.Bucket))
 	case code == "NoSuchBucket":
 		return nil, fmt.Errorf("s3 bucket %q does not exist", cfg.Bucket)
+	case code == "SignatureDoesNotMatch" || code == "InvalidAccessKeyId" || code == "InvalidToken" || code == "ExpiredToken":
+		return nil, fmt.Errorf("s3 credentials rejected (%s): %s", code, apiMessage(err))
+	case code != "":
+		return nil, fmt.Errorf("s3 bucket %q is not reachable (%s): %s", cfg.Bucket, code, apiMessage(err))
 	default:
 		return nil, fmt.Errorf("s3 bucket %q is not reachable: %w", cfg.Bucket, err)
 	}
@@ -118,23 +131,39 @@ func (s *S3) jobPrefix(job int64) string {
 func (s *S3) key(job int64, typ string) string { return s.jobPrefix(job) + typ }
 
 type countingReader struct {
-	r io.Reader
-	n int64
+	r   io.Reader
+	n   int64
+	err error // the reader's own failure, kept so callers see it unwrapped
 }
 
 func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
+	if err != nil && err != io.EOF {
+		c.err = err
+	}
 	return n, err
 }
+
+// uploads caps concurrent Puts: each buffers up to 2 parts of 16 MiB, so memory stays under about 128 MiB.
+var uploads = make(chan struct{}, 4)
 
 // Put streams r; if r fails, the multipart upload is aborted and nothing is stored.
 func (s *S3) Put(ctx context.Context, job int64, typ string, r io.Reader) (int64, error) {
 	if err := checkType(typ); err != nil {
 		return 0, err
 	}
+	select {
+	case uploads <- struct{}{}:
+		defer func() { <-uploads }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 	cr := &countingReader{r: r}
 	_, err := s.up.Upload(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: aws.String(s.key(job, typ)), Body: cr})
+	if err != nil && cr.err != nil {
+		err = cr.err
+	}
 	return cr.n, err
 }
 
@@ -155,29 +184,92 @@ func (s *S3) Open(ctx context.Context, job int64, typ string) (io.ReadCloser, in
 	return &object{ctx: ctx, s: s, key: key, size: aws.ToInt64(h.ContentLength)}, aws.ToInt64(h.ContentLength), nil
 }
 
-// object reads an S3 object as an io.ReadSeeker: each Read after a Seek starts one ranged GET.
+// readAhead is the window fetched for a read that no earlier fetch covers.
+const readAhead = 64 << 10
+
+// object reads an S3 object as an io.ReadSeeker and io.ReaderAt using ranged GETs.
+// Reads fetch a bounded window first, so the sniff-then-rewind of http.ServeContent costs one GET;
+// a read that runs past the window continues as one open-ended stream.
 type object struct {
 	ctx  context.Context
 	s    *S3
 	key  string
 	size int64
 	pos  int64
-	body io.ReadCloser
+
+	win    []byte // window behind Read and Seek
+	winOff int64
+	body   io.ReadCloser // open-ended stream positioned at bodyPos
+	cancel context.CancelFunc
+	bodyAt int64
+
+	mu    sync.Mutex // ReadAt may be called concurrently
+	raBuf []byte
+	raOff int64
+}
+
+func (o *object) get(ctx context.Context, from, to int64) (io.ReadCloser, error) {
+	rng := "bytes=" + strconv.FormatInt(from, 10) + "-"
+	if to >= 0 {
+		rng += strconv.FormatInt(to, 10)
+	}
+	out, err := o.s.c.GetObject(ctx, &s3.GetObjectInput{Bucket: &o.s.bucket, Key: &o.key, Range: &rng})
+	if err != nil {
+		return nil, err
+	}
+	return out.Body, nil
+}
+
+func (o *object) fetch(off int64, n int) ([]byte, error) {
+	end := min(off+int64(n), o.size) - 1
+	body, err := o.get(o.ctx, off, end)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return io.ReadAll(body)
 }
 
 func (o *object) Read(p []byte) (int, error) {
 	if o.pos >= o.size {
 		return 0, io.EOF
 	}
+	if o.pos >= o.winOff && o.pos < o.winOff+int64(len(o.win)) {
+		n := copy(p, o.win[o.pos-o.winOff:])
+		o.pos += int64(n)
+		return n, nil
+	}
+	if o.body != nil && o.pos > o.bodyAt && o.pos-o.bodyAt <= readAhead { // a small forward gap: skip it
+		n, _ := io.CopyN(io.Discard, o.body, o.pos-o.bodyAt)
+		o.bodyAt += n
+	}
+	if o.body != nil && o.pos != o.bodyAt {
+		o.closeBody()
+	}
 	if o.body == nil {
-		out, err := o.s.c.GetObject(o.ctx, &s3.GetObjectInput{Bucket: &o.s.bucket, Key: &o.key, Range: aws.String("bytes=" + strconv.FormatInt(o.pos, 10) + "-")})
+		if o.pos != o.winOff+int64(len(o.win)) || len(o.win) == 0 {
+			w, err := o.fetch(o.pos, readAhead)
+			if err != nil {
+				return 0, err
+			}
+			if len(w) == 0 {
+				return 0, io.ErrUnexpectedEOF
+			}
+			o.win, o.winOff = w, o.pos
+			return o.Read(p)
+		}
+		// Reading on from the end of the window: stream the rest.
+		ctx, cancel := context.WithCancel(o.ctx)
+		body, err := o.get(ctx, o.pos, -1)
 		if err != nil {
+			cancel()
 			return 0, err
 		}
-		o.body = out.Body
+		o.body, o.cancel, o.bodyAt = body, cancel, o.pos
 	}
 	n, err := o.body.Read(p)
 	o.pos += int64(n)
+	o.bodyAt += int64(n)
 	return n, err
 }
 
@@ -191,17 +283,36 @@ func (o *object) Seek(off int64, whence int) (int64, error) {
 	if off < 0 {
 		return 0, errors.New("negative seek position")
 	}
-	if off != o.pos {
-		o.closeBody()
-		o.pos = off
-	}
+	o.pos = off
 	return off, nil
+}
+
+func (o *object) ReadAt(p []byte, off int64) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if off >= o.size {
+		return 0, io.EOF
+	}
+	want := min(int64(len(p)), o.size-off)
+	if off < o.raOff || off+want > o.raOff+int64(len(o.raBuf)) {
+		b, err := o.fetch(off, max(len(p), readAhead))
+		if err != nil {
+			return 0, err
+		}
+		o.raBuf, o.raOff = b, off
+	}
+	n := copy(p, o.raBuf[off-o.raOff:])
+	if int64(n) < int64(len(p)) {
+		return n, io.EOF
+	}
+	return n, nil
 }
 
 func (o *object) closeBody() {
 	if o.body != nil {
+		o.cancel() // drops the connection instead of draining it
 		o.body.Close()
-		o.body = nil
+		o.body, o.cancel = nil, nil
 	}
 }
 

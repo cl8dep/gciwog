@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -115,9 +116,13 @@ func loadConfig(path string, explicit bool) (config, error) {
 	if b := c.Artifacts.Backend; b != "" && !slices.Contains(artifacts.IDs(), b) {
 		return c, fmt.Errorf("%s: artifacts.backend %q is unknown, registered: %s", path, b, strings.Join(artifacts.IDs(), ", "))
 	}
+	backend := cmp.Or(c.Artifacts.Backend, os.Getenv("ARTIFACTS_BACKEND"), "disk")
 	for id := range c.Artifacts.Blocks {
-		if !slices.Contains(artifacts.IDs(), id) {
+		switch {
+		case !slices.Contains(artifacts.IDs(), id):
 			return c, fmt.Errorf("%s: unknown key artifacts.%s, backends: %s", path, id, strings.Join(artifacts.IDs(), ", "))
+		case id != backend:
+			return c, fmt.Errorf("%s: artifacts.%s is set but the backend is %q; set artifacts.backend: %s or remove the block", path, id, backend, id)
 		}
 	}
 	if c.Retention.RunnerLogDays < 0 {
