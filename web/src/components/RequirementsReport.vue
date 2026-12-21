@@ -11,8 +11,6 @@ onMounted(async () => {
   report.value = await get<RequirementsReport>(`/jobs/${props.jobId}/report/${props.type}`).catch(() => undefined);
 });
 
-const icon = (s: string) => (s === 'passed' ? 'success' : s === 'failed' ? 'failed' : 'skipped');
-const text = (s: string) => (s === 'passed' ? 'Passed' : s === 'failed' ? 'Failed' : 'No result');
 </script>
 
 <template>
@@ -35,7 +33,10 @@ const text = (s: string) => (s === 'passed' ? 'Passed' : s === 'failed' ? 'Faile
             <span class="gl-font-bold">{{ r.id || '-' }}</span>
             <span v-if="r.title" class="gl-block gl-text-subtle">{{ r.title }}</span>
           </td>
-          <td class="gl-py-2 gl-align-top"><CiIcon :status="icon(r.status)" text /><span class="gl-sr-only">{{ text(r.status) }}</span></td>
+          <td class="gl-py-2 gl-align-top">
+            <CiIcon v-if="r.status !== 'unknown'" :status="r.status === 'passed' ? 'success' : 'failed'" text />
+            <span v-else class="gl-text-subtle">No result</span>
+          </td>
         </tr>
       </tbody>
     </table>

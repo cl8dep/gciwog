@@ -1,6 +1,7 @@
 package reports
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,14 +36,16 @@ type requirementFields struct {
 
 func scalarText(raw json.RawMessage) string {
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // keeps big ids as written instead of 1.2e+06
+	if dec.Decode(&v) != nil {
 		return ""
 	}
 	switch x := v.(type) {
 	case string:
 		return x
-	case float64:
-		return fmt.Sprint(x)
+	case json.Number:
+		return x.String()
 	}
 	return ""
 }
@@ -111,6 +114,8 @@ func (p requirementsParser) Parse(r io.Reader) (any, error) {
 	if _, err := dec.Token(); err != nil {
 		return nil, err
 	}
+	// "*" marks every open requirement as satisfied, which holds only when no listed one failed or lacks a result.
+	allPassed = allPassed && counts["failed"] == 0 && counts["unknown"] == 0
 	b, err := json.Marshal(struct {
 		Total     int            `json:"total"`
 		Counts    map[string]int `json:"counts"`

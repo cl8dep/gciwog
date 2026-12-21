@@ -78,3 +78,19 @@ func TestRequirementsCaps(t *testing.T) {
 		t.Error("fields not clipped")
 	}
 }
+
+func TestRequirementsBigIDsAndAllPassed(t *testing.T) {
+	m := parseReq(t, `[{"id":1234567,"status":"passed"},{"iid":12345678901234567,"status":"passed"}]`)
+	items := m["items"].([]any)
+	if items[0].(map[string]any)["id"] != "1234567" || items[1].(map[string]any)["id"] != "12345678901234567" {
+		t.Errorf("ids %v", items)
+	}
+	for in, want := range map[string]bool{
+		`{"*":"passed"}`: true, `{"*":"passed","1":"passed"}`: true,
+		`{"*":"passed","2":"failed"}`: false, `{"*":"passed","2":"x"}`: false, `{"*":"failed"}`: false,
+	} {
+		if got, _ := parseReq(t, in)["all_passed"].(bool); got != want {
+			t.Errorf("%s: all_passed %v, want %v", in, got, want)
+		}
+	}
+}
