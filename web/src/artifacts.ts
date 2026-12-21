@@ -16,3 +16,6 @@ export const pct = (covered: number, valid: number) => (valid ? Math.round((cove
 
 // The plugin's overall score leads each subject.
 export const scoreFirst = (s: PerformanceSubject) => [...(s.metrics ?? [])].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
+
+// The first report wins when a job declares the same subject under both artifact types.
+export const uniqueSubjects = (subjects: PerformanceSubject[]) => subjects.filter((s, i) => subjects.findIndex((o) => o.subject === s.subject) === i);

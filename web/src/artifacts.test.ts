@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bytes, kind, pct, scoreFirst } from './artifacts.ts';
+import { bytes, kind, pct, scoreFirst, uniqueSubjects } from './artifacts.ts';
 
 test('kind', () => {
   assert.equal(kind('archive'), 'Archive');
@@ -27,4 +27,11 @@ test('scoreFirst puts Total Score first and keeps the rest in order', () => {
 
 test('scoreFirst tolerates null metrics', () => {
   assert.deepEqual(scoreFirst({ subject: '/', metrics: null as never }), []);
+});
+
+test('uniqueSubjects keeps the first of each subject', () => {
+  const a = { subject: '/', metrics: [{ name: 'A', value: 1 }] };
+  const b = { subject: '/', metrics: [{ name: 'B', value: 2 }] };
+  const c = { subject: '/x', metrics: [] };
+  assert.deepEqual(uniqueSubjects([a, c, b]), [a, c]);
 });
