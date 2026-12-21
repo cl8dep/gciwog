@@ -1,0 +1,33 @@
+{
+  "https://example.com/": [
+    {
+      "code": "WCAG2AA.Principle1.Guideline1_1.1_1_1.H37",
+      "type": "error",
+      "typeCode": 1,
+      "message": "Img element missing an alt attribute. Use the alt attribute to specify a short text alternative.",
+      "context": "<img src=\"/logo.png\">",
+      "selector": "#header > img",
+      "runner": "htmlcs"
+    },
+    {
+      "code": "WCAG2AA.Principle1.Guideline1_4.1_4_3.G18.Fail",
+      "type": "warning",
+      "typeCode": 2,
+      "message": "This element has insufficient contrast at this conformance level.",
+      "context": "<a href=\"/about\" class=\"muted\">About</a>",
+      "selector": "#nav > a.muted",
+      "runner": "htmlcs"
+    }
+  ],
+  "https://example.com/contact": [
+    {
+      "code": "WCAG2AA.Principle3.Guideline3_1.3_1_1.H57.2",
+      "type": "notice",
+      "typeCode": 3,
+      "message": "Check that the html element has a lang or xml:lang attribute.",
+      "context": "<html><head>...</head>",
+      "selector": "html",
+      "runner": "htmlcs"
+    }
+  ]
+}

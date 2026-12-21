@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { HttpError, get, post, type JobDetail, type PerformanceSubject, type Trace } from '../api.ts';
 import { confirmPlay } from '../confirm.ts';
+import AccessibilityReport from '../components/AccessibilityReport.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -591,6 +592,7 @@ const logState = computed(() => {
                 </li>
               </ul>
             </div>
+            <AccessibilityReport v-if="j.artifacts.some((a) => a.type === 'accessibility')" :job-id="j.id" />
             <div v-if="performance.length" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
               <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
