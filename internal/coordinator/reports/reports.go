@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 )
 
 // Parser parses a report artifact and returns a JSON-serializable value.
@@ -67,10 +68,12 @@ type JUnitCase struct {
 }
 
 // maxDecompressed caps what a gzip report may expand to (all members), so a small upload cannot exhaust memory.
-// Plain reports are already bounded by the artifact upload limit.
-var maxDecompressed int64 = 128 << 20
+// Plain reports are already bounded by the artifact upload limit. Atomic so tests can lower it safely.
+var maxDecompressed atomic.Int64
 
-var errTooLarge = errors.New("report too large")
+func init() { maxDecompressed.Store(32 << 20) }
+
+var ErrTooLarge = errors.New("report too large")
 
 type cappedReader struct {
 	r    io.Reader
@@ -80,10 +83,16 @@ type cappedReader struct {
 func (c *cappedReader) Read(p []byte) (int, error) {
 	if c.left <= 0 {
 		var one [1]byte
-		if n, _ := c.r.Read(one[:]); n > 0 {
-			return 0, errTooLarge
+		for range 100 {
+			n, err := c.r.Read(one[:])
+			if n > 0 {
+				return 0, ErrTooLarge
+			}
+			if err != nil {
+				return 0, err
+			}
 		}
-		return 0, io.EOF
+		return 0, io.ErrNoProgress
 	}
 	if int64(len(p)) > c.left {
 		p = p[:c.left]
@@ -106,7 +115,7 @@ func decompress(r io.Reader) (io.Reader, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &cappedReader{zr, maxDecompressed}, nil
+		return &cappedReader{zr, maxDecompressed.Load()}, nil
 	}
 	return combined, nil
 }

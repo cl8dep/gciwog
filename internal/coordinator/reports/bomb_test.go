@@ -3,6 +3,7 @@ package reports_test
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"io"
 	"strings"
 	"sync/atomic"
@@ -32,8 +33,8 @@ func bomb(prefix string, sent *atomic.Int64) io.ReadCloser {
 }
 
 func TestGzipBombIsBounded(t *testing.T) {
-	const cap = 1 << 20
-	defer SetMaxDecompressed(cap)()
+	const limit = 1 << 20
+	defer SetMaxDecompressed(limit)()
 	xml := `<testsuites><testsuite name="s"><testcase name="n"><failure message="m">`
 	cov := `<coverage><packages><package><classes><class filename="`
 	jac := `<report name="`
@@ -50,11 +51,11 @@ func TestGzipBombIsBounded(t *testing.T) {
 			src := bomb(c.prefix, &sent)
 			defer src.Close()
 			_, err := For(c.typ).Parse(src)
-			if err == nil || !strings.Contains(err.Error(), "report too large") {
+			if !errors.Is(err, ErrTooLarge) {
 				t.Fatalf("err = %v, want report too large", err)
 			}
-			if n := sent.Load(); n > 4*cap {
-				t.Errorf("fed %d bytes, want near %d", n, cap)
+			if n := sent.Load(); n > 4*limit {
+				t.Errorf("fed %d bytes, want near %d", n, limit)
 			}
 		})
 	}
@@ -68,7 +69,7 @@ func TestGzipMultiMemberIsBounded(t *testing.T) {
 		zw.Write([]byte(part))
 		zw.Close()
 	}
-	if _, err := For("terraform").Parse(&b); err == nil || !strings.Contains(err.Error(), "report too large") {
+	if _, err := For("terraform").Parse(&b); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v", err)
 	}
 }
