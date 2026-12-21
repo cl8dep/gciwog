@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useRoute } from 'vue-router';
 import { HttpError, get, post, type JobDetail, type PerformanceSubject, type Trace } from '../api.ts';
-import { scoreFirst } from '../artifacts.ts';
+import { scoreFirst, uniqueSubjects } from '../artifacts.ts';
 import { confirmPlay } from '../confirm.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
@@ -363,39 +363,41 @@ const performance = ref<PerformanceSubject[]>([]);
 const performanceError = ref('');
 // "performance" is GitLab's deprecated name for browser_performance; a job may declare both.
 const performanceArtifacts = computed(() => j.value?.artifacts.filter((a) => a.type === 'browser_performance' || a.type === 'performance') ?? []);
-let performanceKey = '';
+const performanceReports = new Map<string, { sig: string; data: PerformanceSubject[]; done: boolean }>();
 let performanceJob: number | undefined;
-let performanceLoaded = false;
-// The artifact row can appear before its parsed report, so each job refresh retries until the report loads.
+// The artifact row can appear before its parsed report, so a 404 is retried on each job refresh until the job is finished.
 watch(
   () => [j.value, performanceArtifacts.value.map((a) => `${a.type}:${a.size}:${a.expire_at}`).join()] as const,
-  async ([job, sig], _old, onCleanup) => {
+  async ([job], _old, onCleanup) => {
     let stale = false;
     onCleanup(() => (stale = true));
-    const key = `${job?.id}|${sig}`;
-    if (key !== performanceKey) {
-      performanceKey = key;
-      performanceLoaded = false;
-      if (!sig || job?.id !== performanceJob) performance.value = [];
+    if (job?.id !== performanceJob) {
       performanceJob = job?.id;
+      performanceReports.clear();
+      performance.value = [];
       performanceError.value = '';
-    } else if (performanceLoaded) return;
-    if (!job || !sig) return;
-    const results: PerformanceSubject[][] = [];
-    let error = '';
-    for (const a of performanceArtifacts.value) {
+    }
+    const arts = performanceArtifacts.value;
+    for (const type of performanceReports.keys()) if (!arts.some((a) => a.type === type)) performanceReports.delete(type);
+    const errors: string[] = [];
+    await Promise.all(arts.map(async (a) => {
+      const sig = `${a.size}:${a.expire_at}`;
+      const prev = performanceReports.get(a.type);
+      if (prev?.sig === sig && prev.done) return;
       try {
-        results.push((await get<PerformanceSubject[] | null>(`/jobs/${job.id}/report/${a.type}`)) ?? []);
+        const data = (await get<PerformanceSubject[] | null>(`/jobs/${job!.id}/report/${a.type}`)) ?? [];
+        performanceReports.set(a.type, { sig, data, done: true });
       } catch (e) {
-        if (!(e instanceof HttpError && e.status === 404)) error = e instanceof Error ? e.message : 'Could not load the report';
+        if (e instanceof HttpError && e.status === 404) performanceReports.set(a.type, { sig, data: [], done: !!job!.finished });
+        else {
+          errors.push(e instanceof Error ? e.message : 'Could not load the report');
+          performanceReports.set(a.type, { sig, data: prev?.data ?? [], done: false });
+        }
       }
-    }
+    }));
     if (stale) return;
-    performanceError.value = error;
-    if (results.length) {
-      performance.value = results.flat();
-      performanceLoaded = !error && results.length === performanceArtifacts.value.length;
-    }
+    performanceError.value = errors.join('; ');
+    performance.value = uniqueSubjects(arts.flatMap((a) => performanceReports.get(a.type)?.data ?? []));
   },
   { immediate: true },
 );
@@ -632,7 +634,7 @@ const logState = computed(() => {
             <div v-if="performance.length || performanceError" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
               <p v-if="performanceError" class="gl-mb-0 gl-mt-3 gl-text-danger">{{ performanceError }}</p>
-              <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
+              <div v-for="(s, i) in performance" :key="`${s.subject}:${i}`" class="gl-mt-3">
                 <p class="gl-mb-1 gl-break-all gl-text-subtle">{{ s.subject }}</p>
                 <p v-for="m in scoreFirst(s)" :key="m.name" class="gl-mb-0 gl-flex gl-justify-between gl-gap-3" :title="m.desiredSize ? `${m.desiredSize} is better` : undefined">
                   <span :class="m.name === 'Total Score' ? 'gl-font-bold' : ''">{{ m.name }}</span> <strong>{{ m.value }}</strong>
