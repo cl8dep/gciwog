@@ -22,6 +22,7 @@ type License struct {
 
 type Component struct {
 	Name     string    `json:"name"`
+	Type     string    `json:"type,omitempty"`
 	Version  string    `json:"version,omitempty"`
 	Purl     string    `json:"purl,omitempty"`
 	Licenses []License `json:"licenses,omitempty"`
@@ -86,6 +87,7 @@ func (cyclonedxParser) Parse(r io.Reader) (any, error) {
 	add = func(raw json.RawMessage) {
 		var c struct {
 			Name       json.RawMessage `json:"name"`
+			Type       json.RawMessage `json:"type"`
 			Version    json.RawMessage `json:"version"`
 			Purl       json.RawMessage `json:"purl"`
 			Licenses   json.RawMessage `json:"licenses"`
@@ -95,7 +97,7 @@ func (cyclonedxParser) Parse(r io.Reader) (any, error) {
 			return
 		}
 		total++
-		x := Component{Name: rawStr(c.Name), Version: rawStr(c.Version), Purl: rawStr(c.Purl)}
+		x := Component{Name: rawStr(c.Name), Type: rawStr(c.Type), Version: rawStr(c.Version), Purl: rawStr(c.Purl)}
 		// A wrongly typed licenses or components value counts as absent.
 		var lics, kids []json.RawMessage
 		json.Unmarshal(c.Licenses, &lics)

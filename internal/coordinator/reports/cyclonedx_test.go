@@ -114,3 +114,16 @@ func TestCycloneDXMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestCycloneDXType(t *testing.T) {
+	out, err := For("cyclonedx").Parse(strings.NewReader(`{"components":[{"type":"library","name":"a"},{"type":7,"name":"b"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	var r struct{ Components []struct{ Name, Type string } }
+	json.Unmarshal(b, &r)
+	if r.Components[0].Type != "library" || r.Components[1].Type != "" {
+		t.Errorf("components = %+v", r.Components)
+	}
+}
