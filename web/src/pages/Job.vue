@@ -359,6 +359,7 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 }
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
+const a11yArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'accessibility'));
 const performance = ref<PerformanceSubject[]>([]);
 // The plugin's overall score leads each subject.
 const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
@@ -592,7 +593,7 @@ const logState = computed(() => {
                 </li>
               </ul>
             </div>
-            <AccessibilityReport v-if="j.artifacts.some((a) => a.type === 'accessibility')" :job-id="j.id" />
+            <AccessibilityReport v-if="a11yArtifact" :job-id="j.id" :stamp="`${a11yArtifact.size}${a11yArtifact.expire_at ?? ''}`" />
             <div v-if="performance.length" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
               <div v-for="s in performance" :key="s.subject" class="gl-mt-3">

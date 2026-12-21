@@ -60,8 +60,8 @@ func TestAccessibilityEmptyAndInvalid(t *testing.T) {
 	if r["total"] != float64(0) || len(r["pages"].([]any)) != 0 {
 		t.Errorf("unexpected: %v", r)
 	}
-	if _, err := For("accessibility").Parse(strings.NewReader(`[1]`)); err == nil {
-		t.Error("a list at the top should fail")
+	if _, err := For("accessibility").Parse(strings.NewReader(`1`)); err == nil {
+		t.Error("a scalar at the top should fail")
 	}
 }
 
@@ -86,5 +86,60 @@ func TestAccessibilityCapsAndClips(t *testing.T) {
 	}
 	if _, err := json.Marshal(r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAccessibilityTypeCodeForms(t *testing.T) {
+	r := a11y(t, `{"http://a/":[{"typeCode":"1"},{"typeCode":2.0},{"typeCode":" 3 "},{"typeCode":"x"}]}`)
+	c := r["counts"].(map[string]any)
+	if c["error"] != float64(1) || c["warning"] != float64(1) || c["notice"] != float64(1) || c["unknown"] != float64(1) {
+		t.Errorf("unexpected: %v", c)
+	}
+}
+
+func TestAccessibilityTopLevelList(t *testing.T) {
+	r := a11y(t, `[{"type":"error","message":"m"},{"type":"notice"}]`)
+	pages := r["pages"].([]any)
+	if r["total"] != float64(2) || len(pages) != 1 || pages[0].(map[string]any)["url"] != "(page)" {
+		t.Errorf("unexpected: %v", r)
+	}
+}
+
+func TestAccessibilityResultsKey(t *testing.T) {
+	r := a11y(t, `{"results":[{"type":"error"}],"http://a/":[{"type":"notice"}]}`)
+	if r["total"] != float64(2) || len(r["pages"].([]any)) != 2 || r["pages"].([]any)[0].(map[string]any)["url"] != "results" {
+		t.Errorf("results as a URL: %v", r)
+	}
+	r = a11y(t, `{"results":{"http://a/":[{"type":"error"}]}}`)
+	if r["total"] != float64(1) || r["pages"].([]any)[0].(map[string]any)["url"] != "http://a/" {
+		t.Errorf("results as a wrapper: %v", r)
+	}
+}
+
+func TestAccessibilityBoundsPages(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("{")
+	for i := range maxAccessibilityIssues + 100 {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `"http://a/%d":[{"type":"error"}]`, i)
+	}
+	b.WriteString("}")
+	r := a11y(t, b.String())
+	if r["truncated"] != true || len(r["pages"].([]any)) != maxAccessibilityIssues {
+		t.Errorf("pages %d truncated %v", len(r["pages"].([]any)), r["truncated"])
+	}
+	var e strings.Builder
+	e.WriteString("{")
+	for i := range maxAccessibilityPages + 100 {
+		if i > 0 {
+			e.WriteString(",")
+		}
+		fmt.Fprintf(&e, `"http://a/%d":[]`, i)
+	}
+	e.WriteString("}")
+	if n := len(a11y(t, e.String())["pages"].([]any)); n != maxAccessibilityPages {
+		t.Errorf("empty pages kept: %d", n)
 	}
 }
