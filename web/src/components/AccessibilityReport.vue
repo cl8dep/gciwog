@@ -1,25 +1,41 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { get, type A11yReport } from '../api.ts';
+import { computed, ref, watch } from 'vue';
+import { HttpError, get, type A11yReport } from '../api.ts';
 import { a11yBadge, a11yTypes } from '../accessibility.ts';
 
-const props = defineProps<{ jobId: number }>();
-const report = ref<A11yReport>();
+const props = defineProps<{ jobId: number; stamp: string }>();
+const report = ref<A11yReport | null>(null);
+const failed = ref(false);
+const label = (t: string) => (t === 'notice' ? 'notices' : t + 's');
+const shown = computed(() => report.value?.pages.reduce((n, p) => n + p.issues.length, 0) ?? 0);
 
-// A missing or unreadable report just hides the block.
-watch(() => props.jobId, async (id) => {
-  report.value = await get<A11yReport>(`/jobs/${id}/report/accessibility`).catch(() => undefined);
+// Only the latest request may write, so a slow answer for another job is dropped.
+watch(() => [props.jobId, props.stamp], async (_, __, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  report.value = null;
+  failed.value = false;
+  try {
+    const r = await get<A11yReport>(`/jobs/${props.jobId}/report/accessibility`);
+    if (!stale) report.value = r;
+  } catch (e) {
+    if (!stale) failed.value = !(e instanceof HttpError && e.status === 404);
+  }
 }, { immediate: true });
 </script>
 
 <template>
-  <div v-if="report" class="gl-detail-layout-sidebar-item">
+  <div v-if="failed" class="gl-detail-layout-sidebar-item">
+    <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Accessibility</h2>
+    <p class="gl-mt-2 gl-mb-0 gl-text-subtle">The accessibility report could not be loaded.</p>
+  </div>
+  <div v-else-if="report" class="gl-detail-layout-sidebar-item">
     <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Accessibility</h2>
     <p class="gl-mb-0 gl-mt-3 gl-text-subtle">
       <template v-if="!report.total">No issues found.</template>
       <template v-else>
         {{ report.total }} {{ report.total === 1 ? 'issue' : 'issues' }}:
-        <span v-for="t in a11yTypes.filter((k) => report!.counts[k])" :key="t" class="gl-mr-3"><strong>{{ report.counts[t] }}</strong> {{ t === 'notice' ? 'notices' : t + 's' }}</span>
+        <span v-for="t in [...a11yTypes, 'unknown'].filter((k) => report!.counts[k])" :key="t" class="gl-mr-3"><strong>{{ report.counts[t] }}</strong> {{ t === 'unknown' ? 'unknown' : label(t) }}</span>
       </template>
     </p>
     <div v-for="pg in report.pages.filter((p) => p.issues.length)" :key="pg.url" class="gl-mt-4">
@@ -34,6 +50,6 @@ watch(() => props.jobId, async (id) => {
         <p v-if="i.context" class="gl-mb-0 gl-break-all gl-text-subtle gl-text-sm"><code>{{ i.context }}</code></p>
       </div>
     </div>
-    <p v-if="report.pages.reduce((n, p) => n + p.issues.length, 0) < report.total" class="gl-mt-3 gl-mb-0 gl-text-subtle">Showing the first {{ report.pages.reduce((n, p) => n + p.issues.length, 0) }} issues.</p>
+    <p v-if="report.truncated" class="gl-mt-3 gl-mb-0 gl-text-subtle">Report truncated: showing the first {{ shown }} issues.</p>
   </div>
 </template>
