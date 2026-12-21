@@ -118,3 +118,23 @@ func TestLoadPerformanceNameCollision(t *testing.T) {
 		t.Errorf("%v %v", r, err)
 	}
 }
+
+func TestLoadPerformanceNullStat(t *testing.T) {
+	r, err := parseLoad(t, `{"metrics":{"a":{"avg":null,"max":2}}}`)
+	if _, has := r.Metrics["a"]["avg"]; err != nil || has || r.Metrics["a"]["max"] != 2 {
+		t.Errorf("%v %v", r, err)
+	}
+}
+
+func TestLoadPerformanceKeepsBuiltinStats(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"metrics":{"a":{"p(95)":9,"avg":1`)
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&b, `,"a%02d":1`, i)
+	}
+	b.WriteString(`}}}`)
+	r, err := parseLoad(t, b.String())
+	if err != nil || len(r.Metrics["a"]) != maxLoadStats || !r.Truncated || r.Metrics["a"]["p(95)"] != 9 || r.Metrics["a"]["avg"] != 1 {
+		t.Errorf("%v %v", r, err)
+	}
+}
