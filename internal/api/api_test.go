@@ -595,3 +595,26 @@ func TestSASTAndDASTReportRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessibilityReportRoute(t *testing.T) {
+	e := newEnv(t, nil)
+	p := e.add("o/r", "main", false, twoStages)
+	job := p.Jobs[0]
+	f, err := os.Open("../coordinator/reports/testdata/gl-accessibility.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := reports.For("accessibility").Parse(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.InsertReport(job.ID, "accessibility", data); err != nil {
+		t.Fatal(err)
+	}
+	var byJob map[string]any
+	e.do(nil, "GET", fmt.Sprintf("/api/v1/jobs/%d/report/accessibility", job.ID), "", &byJob)
+	if byJob["total"] != float64(3) || len(byJob["pages"].([]any)) != 2 {
+		t.Errorf("job report: %v", byJob)
+	}
+}

@@ -59,6 +59,9 @@ export interface Vulnerability {
 
 export interface VulnerabilityReport { total: number; counts: Record<string, number>; scanner?: string; scanned_resources?: number; vulnerabilities: Vulnerability[] }
 
+export interface A11yIssue { code?: string; type: string; message: string; context?: string; selector?: string; runner?: string }
+export interface A11yReport { total: number; truncated?: boolean; counts: Record<string, number>; pages: { url: string; counts: Record<string, number>; issues: A11yIssue[] }[] }
+
 export interface Component { name: string; version?: string; purl?: string; licenses?: { name: string; url?: string }[] }
 export interface LicenseReport { total: number; truncated?: boolean; unlicensed: number; licenses: Record<string, number>; components: Component[] }
 
