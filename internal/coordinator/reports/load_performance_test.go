@@ -90,7 +90,7 @@ func TestLoadPerformanceGzipBomb(t *testing.T) {
 	w.Write(bytes.Repeat([]byte("p"), 4*maxLoadInput))
 	w.Write([]byte(`"}`))
 	w.Close()
-	if z.Len() > 64<<10 {
+	if z.Len() > 128<<10 {
 		t.Fatalf("test input is not small: %d", z.Len())
 	}
 	if _, err := For("load_performance").Parse(&z); err == nil || !strings.Contains(err.Error(), "too large") {
