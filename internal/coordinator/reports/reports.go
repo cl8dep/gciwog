@@ -6,9 +6,9 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -293,6 +293,35 @@ type Link struct {
 	URL  string `json:"url"`
 }
 
+// location drops itself when it is not an object, so one odd finding cannot fail the report.
+type location struct {
+	Image      lenient         `json:"image"`
+	File       lenient         `json:"file"`
+	StartLine  json.RawMessage `json:"start_line"`
+	EndLine    json.RawMessage `json:"end_line"`
+	Class      lenient         `json:"class"`
+	Method     lenient         `json:"method"`
+	Hostname   lenient         `json:"hostname"`
+	Path       lenient         `json:"path"`
+	Param      lenient         `json:"param"`
+	Commit     json.RawMessage `json:"commit"`
+	Dependency struct {
+		Package struct {
+			Name lenient `json:"name"`
+		} `json:"package"`
+		Version lenient `json:"version"`
+	} `json:"dependency"`
+}
+
+func (l *location) UnmarshalJSON(b []byte) error {
+	type plain location
+	var v plain
+	if json.Unmarshal(b, &v) == nil {
+		*l = location(v)
+	}
+	return nil
+}
+
 func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 	r, err := decompress(r)
 	if err != nil {
@@ -306,24 +335,7 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		Solution    lenient                 `json:"solution"`
 		Identifiers lenientList[Identifier] `json:"identifiers"`
 		Links       lenientList[Link]       `json:"links"`
-		Location    struct {
-			Image      lenient         `json:"image"`
-			File       lenient         `json:"file"`
-			StartLine  json.RawMessage `json:"start_line"`
-			EndLine    json.RawMessage `json:"end_line"`
-			Class      lenient         `json:"class"`
-			Method     lenient         `json:"method"`
-			Hostname   lenient         `json:"hostname"`
-			Path       lenient         `json:"path"`
-			Param      lenient         `json:"param"`
-			Commit     json.RawMessage `json:"commit"`
-			Dependency struct {
-				Package struct {
-					Name lenient `json:"name"`
-				} `json:"package"`
-				Version lenient `json:"version"`
-			} `json:"dependency"`
-		} `json:"location"`
+		Location    location                `json:"location"`
 	}
 	rank := func(sev string) int {
 		if i := slices.Index(severityOrder, strings.ToLower(sev)); i >= 0 {
@@ -347,22 +359,8 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 			return nil, err
 		}
 		if key == "scan" {
-			var raw json.RawMessage
-			if err := dec.Decode(&raw); err != nil {
+			if scanner, scanned, err = readScan(dec); err != nil {
 				return nil, err
-			}
-			var sc struct {
-				Scanner struct {
-					Name lenient `json:"name"`
-				} `json:"scanner"`
-				ScannedResources json.RawMessage `json:"scanned_resources"`
-			}
-			if json.Unmarshal(raw, &sc) == nil {
-				scanner = truncate(string(sc.Scanner.Name), 80)
-				var res []json.RawMessage
-				if json.Unmarshal(sc.ScannedResources, &res) == nil {
-					scanned = len(res)
-				}
 			}
 			continue
 		}
@@ -378,7 +376,14 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 		for dec.More() {
 			var v finding
 			if err := dec.Decode(&v); err != nil {
-				return nil, err
+				var typeErr *json.UnmarshalTypeError
+				if !errors.As(err, &typeErr) {
+					return nil, err
+				}
+				// An entry that is not an object still counts, as unknown.
+				total++
+				counts["unknown"]++
+				continue
 			}
 			total++
 			sev := string(v.Severity)
@@ -405,9 +410,9 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 				continue
 			case "sast":
 				x = Vulnerability{
-					Severity: sev, Name: truncate(firstNonEmpty(x.Name, string(v.Message)), 200), File: x.File, Line: x.Line, EndLine: intOrZero(v.Location.EndLine),
+					Severity: sev, Name: truncate(firstNonEmpty(x.Name, string(v.Message)), 200), File: truncate(x.File, 300), Line: x.Line, EndLine: intOrZero(v.Location.EndLine),
 					Class: truncate(string(v.Location.Class), 200), Method: truncate(string(v.Location.Method), 200),
-					Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Identifiers: x.Identifiers, Links: x.Links,
+					Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Identifiers: clipIdentifiers(x.Identifiers), Links: clipLinks(x.Links),
 				}
 			case "dast":
 				x = dastFinding(x, v.Location.Hostname, v.Location.Path, v.Location.Param, v.Location.Method)
@@ -417,7 +422,7 @@ func (p vulnerabilityParser) Parse(r io.Reader) (any, error) {
 			}
 			for _, id := range v.Identifiers {
 				if id.Type == "cve" {
-					x.CVE = id.Value
+					x.CVE = truncate(id.Value, 120)
 					break
 				}
 			}
@@ -464,10 +469,23 @@ func dastFinding(x Vulnerability, host, path, param, method lenient) Vulnerabili
 	out := Vulnerability{
 		Severity: x.Severity, Name: truncate(x.Name, 200), Host: hostOnly(string(host)), HTTPMethod: truncate(strings.ToUpper(string(method)), 16),
 		Path: truncate(stripQuery(string(path)), 300), Param: truncate(string(param), 120),
-		Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Links: x.Links,
+		Description: truncate(x.Description, maxText), Solution: truncate(x.Solution, maxText), Links: clipLinks(x.Links), Identifiers: clipIdentifiers(x.Identifiers),
 	}
-	for _, id := range x.Identifiers {
-		out.Identifiers = append(out.Identifiers, Identifier{Type: truncate(id.Type, 40), Name: truncate(id.Name, 120), Value: truncate(id.Value, 120), URL: id.URL})
+	return out
+}
+
+func clipIdentifiers(ids []Identifier) []Identifier {
+	var out []Identifier
+	for _, id := range ids {
+		out = append(out, Identifier{Type: truncate(id.Type, 40), Name: truncate(id.Name, 120), Value: truncate(id.Value, 120), URL: truncate(id.URL, 500)})
+	}
+	return out
+}
+
+func clipLinks(links []Link) []Link {
+	var out []Link
+	for _, l := range links {
+		out = append(out, Link{Name: truncate(l.Name, 120), URL: truncate(l.URL, 500)})
 	}
 	return out
 }
@@ -479,13 +497,97 @@ func stripQuery(s string) string {
 	return s
 }
 
-// hostOnly keeps scheme and host: userinfo, path and query can carry credentials.
+// hostOnly keeps an optional scheme and host[:port] and returns "" for anything else: userinfo, path, query
+// and fragment can carry credentials or tokens, and the value is untrusted so it is not parsed as a URL.
 func hostOnly(s string) string {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return truncate(stripQuery(s), 200)
+	scheme := ""
+	if i := strings.Index(s, "://"); i > 0 && i <= 10 && strings.Trim(s[:i], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+		scheme, s = s[:i+3], s[i+3:]
+	} else {
+		s = strings.TrimPrefix(s, "//")
 	}
-	return truncate(u.Scheme+"://"+u.Host, 200)
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = s[i+1:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	host, port := s, ""
+	if strings.HasPrefix(s, "[") {
+		i := strings.Index(s, "]")
+		if i < 0 {
+			return ""
+		}
+		host, port = s[:i+1], s[i+1:]
+		if port != "" && !strings.HasPrefix(port, ":") {
+			return ""
+		}
+		port = strings.TrimPrefix(port, ":")
+	} else if i := strings.Index(s, ":"); i >= 0 {
+		host, port = s[:i], s[i+1:]
+	}
+	if host == "" || len(s) > 200 || strings.Trim(host, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_:[]%") != "" || strings.Trim(port, "0123456789") != "" {
+		return ""
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return scheme + host
+}
+
+// readScan streams the scan object: the scanner name and how many resources were scanned, without keeping them.
+func readScan(dec *json.Decoder) (name string, scanned int, err error) {
+	t, err := dec.Token()
+	if err != nil {
+		return "", 0, err
+	}
+	if d, ok := t.(json.Delim); !ok || d != '{' {
+		return "", 0, skipAfter(dec, t)
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "", 0, err
+		}
+		switch key {
+		case "scanner":
+			var sc struct {
+				Name lenient `json:"name"`
+			}
+			var typeErr *json.UnmarshalTypeError
+			if err := dec.Decode(&sc); err != nil && !errors.As(err, &typeErr) {
+				return "", 0, err
+			}
+			name = truncate(string(sc.Name), 80)
+		case "scanned_resources":
+			t, err := dec.Token()
+			if err != nil {
+				return "", 0, err
+			}
+			if d, ok := t.(json.Delim); !ok || d != '[' {
+				if err := skipAfter(dec, t); err != nil {
+					return "", 0, err
+				}
+				continue
+			}
+			scanned = 0
+			for dec.More() {
+				if err := skipValue(dec); err != nil {
+					return "", 0, err
+				}
+				scanned++
+			}
+			if _, err := dec.Token(); err != nil {
+				return "", 0, err
+			}
+		default:
+			if err := skipValue(dec); err != nil {
+				return "", 0, err
+			}
+		}
+	}
+	_, err = dec.Token()
+	return name, scanned, err
 }
 
 // intOrZero and commitSha ignore values of the wrong type so one odd finding cannot fail the report.
@@ -536,7 +638,19 @@ func expectDelim(dec *json.Decoder, want json.Delim) error {
 
 // skipValue discards the next value without building it in memory.
 func skipValue(dec *json.Decoder) error {
-	for depth := 0; ; {
+	t, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	return skipAfter(dec, t)
+}
+
+// skipAfter discards the rest of a value whose first token t was already read.
+func skipAfter(dec *json.Decoder, t json.Token) error {
+	if d, ok := t.(json.Delim); !ok || d == ']' || d == '}' {
+		return nil
+	}
+	for depth := 1; depth > 0; {
 		t, err := dec.Token()
 		if err != nil {
 			return err
@@ -548,10 +662,8 @@ func skipValue(dec *json.Decoder) error {
 				depth--
 			}
 		}
-		if depth == 0 {
-			return nil
-		}
 	}
+	return nil
 }
 
 func firstNonEmpty(a, b string) string {

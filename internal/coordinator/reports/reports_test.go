@@ -512,3 +512,63 @@ func TestDASTClipsLongEvidenceAndNames(t *testing.T) {
 		t.Errorf("not clipped (%d bytes): %s", len(b), b)
 	}
 }
+
+func TestDASTHostnameRedaction(t *testing.T) {
+	for in, want := range map[string]string{
+		"user:FAKE-PASS@app.test":        "app.test",
+		"app.test:8443/reset/FAKE-TOKEN": "app.test:8443",
+		"https://u:FAKE-P@h/x?q=FAKE":    "https://h",
+		"//u:FAKE-P@h":                   "h",
+		"app.test":                       "app.test",
+		"[::1]:8080":                     "[::1]:8080",
+		"https://a.test:443#FAKE-FRAG":   "https://a.test:443",
+		"weird host FAKE-W":              "",
+		"user:FAKE-PASS":                 "",
+	} {
+		out := parseFixture(t, "dast", `{"vulnerabilities":[{"name":"n","severity":"Low","location":{"hostname":"`+in+`","path":"/"}}]}`)
+		b, _ := json.Marshal(out)
+		if strings.Contains(string(b), "FAKE") {
+			t.Errorf("%q leaks: %s", in, b)
+		}
+		got, _ := out["vulnerabilities"].([]any)[0].(map[string]any)["host"].(string)
+		if got != want {
+			t.Errorf("%q: host %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDASTStreamsLargeScan(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"scan":{"scanner":{"name":"ZAP"},"scanned_resources":[`)
+	for i := 0; i < 100000; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"method":"GET","url":"https://a.test/x","type":"url"}`)
+	}
+	b.WriteString(`]},"vulnerabilities":[{"name":"n","severity":"Low"}]}`)
+	out := parseFixture(t, "dast", b.String())
+	if out["scanned_resources"] != float64(100000) || out["scanner"] != "ZAP" || out["total"] != float64(1) {
+		t.Errorf("report: %v", out)
+	}
+}
+
+func TestSASTClipsLongValues(t *testing.T) {
+	long := strings.Repeat("B", 5000)
+	out := parseFixture(t, "sast", `{"vulnerabilities":[{"name":"n","severity":"Low","identifiers":[{"type":"cve","name":"`+long+`","value":"`+long+`","url":"`+long+`"}],
+"links":[{"name":"`+long+`","url":"`+long+`"}],"location":{"file":"`+long+`"}}]}`)
+	b, _ := json.Marshal(out)
+	if len(b) > 3000 {
+		t.Errorf("not clipped (%d bytes)", len(b))
+	}
+}
+
+func TestVulnerabilityParserToleratesOddEntries(t *testing.T) {
+	for _, typ := range []string{"sast", "dast"} {
+		out := parseFixture(t, typ, `{"vulnerabilities":["str",7,null,[1],{"name":"a","severity":"High","location":"src/a.go"},{"name":"b","severity":"Low","location":[1]}],"scan":"x"}`)
+		vs := out["vulnerabilities"].([]any)
+		if out["total"] != float64(6) || out["counts"].(map[string]any)["unknown"] != float64(3) || len(vs) != 3 {
+			t.Errorf("%s: %v", typ, out)
+		}
+	}
+}

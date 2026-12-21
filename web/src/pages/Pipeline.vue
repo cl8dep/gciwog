@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch, watchEffect } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { vulnLocation } from '../vulnerabilities.ts';
+import { fileRange, vulnLocation } from '../vulnerabilities.ts';
 import { HttpError, get, post, type Job, type JUnitCase, type CoverageReport, type JUnitSuite, type PipelineDetail, type Vulnerability, type VulnerabilityReport, type LicenseReport } from '../api.ts';
 import { confirmPlay } from '../confirm.ts';
 import Markdown from '../components/Markdown.vue';
@@ -236,7 +236,7 @@ async function loadReports(pid: number) {
         totals.total += r.total ?? list.length;
         for (const [k, n] of Object.entries(r.counts ?? {})) totals.counts[k] = (totals.counts[k] ?? 0) + n;
         const job = p.value?.jobs.find((j) => String(j.id) === jid)?.name ?? '';
-        found.push(...list.map((v) => ({ ...v, job, scanner: scanners[types[i]] })));
+        found.push(...list.map((v) => ({ ...v, job, scanner: scanners[types[i]] + (r.scanner ? ` (${r.scanner})` : '') })));
       }
     });
     hasVulnReport.value = any;
@@ -753,7 +753,7 @@ async function act(path: string) {
             </tr>
             <tr v-if="selectedVuln.file" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">File</td>
-              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ selectedVuln.line ? `${selectedVuln.file}:${selectedVuln.line}` : selectedVuln.file }}</td>
+              <td class="gl-py-2 gl-font-monospace gl-break-all">{{ fileRange(selectedVuln) }}</td>
             </tr>
             <tr v-if="selectedVuln.path || selectedVuln.host" class="gl-border-b gl-border-default">
               <td class="gl-py-2 gl-pr-4 gl-font-bold">Endpoint</td>
