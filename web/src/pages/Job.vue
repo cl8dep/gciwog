@@ -9,6 +9,7 @@ import { loadSummary } from '../loadPerformance.ts';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
+import RequirementsReport from '../components/RequirementsReport.vue';
 import NotFound from './NotFound.vue';
 import RepoName from '../components/RepoName.vue';
 import Sha from '../components/Sha.vue';
@@ -420,6 +421,7 @@ watch(
   },
   { immediate: true },
 );
+const requirementTypes = computed(() => j.value?.artifacts.map((a) => a.type).filter((t) => t === 'requirements' || t === 'requirements_v2') ?? []);
 const reports = computed(() => j.value?.artifacts.filter((a) => a.type !== 'archive') ?? []);
 
 const logState = computed(() => {
@@ -669,6 +671,7 @@ const logState = computed(() => {
               <p v-if="loadPerf?.truncated" class="gl-mb-0 gl-mt-2 gl-text-subtle">Report truncated</p>
               <p v-if="loadPerfError" class="gl-mb-0 gl-mt-2 gl-text-danger">{{ loadPerfError }}</p>
             </div>
+            <RequirementsReport v-for="t in requirementTypes" :key="t" :job-id="j.id" :type="t" />
             <div class="gl-detail-layout-sidebar-item">
               <p class="gl-mb-0 gl-flex gl-flex-wrap gl-items-baseline gl-gap-2">
                 <span class="gl-flex gl-font-bold">Commit</span> <Sha :sha="j.pipeline.sha" :url="j.pipeline.commit_url" cls="commit-sha-container" />
