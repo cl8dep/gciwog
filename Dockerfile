@@ -1,5 +1,5 @@
 # Static binary on an empty image: no shell, no libc, nothing but gciwog and CA certificates.
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /web
 RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
