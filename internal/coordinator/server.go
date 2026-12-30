@@ -437,9 +437,9 @@ func (s *Server) start(name string, f forge.Forge, ev forge.Event, deliveryID in
 	if ev.Fork != "" && !s.forkAllowed(p, deliveryID) {
 		return
 	}
-	data, err := f.ReadFile(ev, ConfigPath)
+	data, _, err := readConfig(f, ev)
 	if errors.Is(err, forge.ErrNotFound) {
-		slog.Info(fmt.Sprintf("%s@%.8s has no %s, skipping", ev.Repo, ev.Sha, ConfigPath))
+		slog.Info(fmt.Sprintf("%s@%.8s has no pipeline file (%s), skipping", ev.Repo, ev.Sha, strings.Join(configPaths, ", ")))
 		return
 	}
 	if err == nil {

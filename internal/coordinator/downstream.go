@@ -208,8 +208,9 @@ func (s *Server) runTrigger(j *pipeline.Job) {
 			}
 			ev.Author = parent.Event.Author // whoever triggered the parent triggers this one too, as in GitLab; the actor only decides access
 			child.Event, child.CloneURL = ev, ""
-			if data, err = parent.Forge.ReadFile(ev, ConfigPath); err != nil {
-				return fmt.Errorf("project %s: %s: %w", t.Project, ConfigPath, err)
+			var path string
+			if data, path, err = readConfig(parent.Forge, ev); err != nil {
+				return fmt.Errorf("project %s: %s: %w", t.Project, path, err)
 			}
 			ctx = s.parseContext(child, parent.Forge)
 		}

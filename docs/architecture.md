@@ -12,7 +12,7 @@ flowchart LR
 ## Flow of a push
 
 1. The forge POSTs to `/hooks/{forge}`. The forge implementation verifies the signature and returns a neutral `forge.Event` (repo, branch, sha, credential scope), or nil to ignore it.
-2. The coordinator reads `.gitlab-ci.yml` at that sha through the forge. No file means no pipeline. A parse error creates a failed pipeline and a `gciwog` status with the error.
+2. The coordinator reads the pipeline file at that sha through the forge: `gciwog/pipeline.yml`, then `gciwog/pipeline.yaml`, then `.gitlab-ci.yml`; the first one found wins and a warning is logged when `.gitlab-ci.yml` exists too. No file means no pipeline. A parse error creates a failed pipeline and a `gciwog` status with the error.
 3. Jobs are queued and a `pending` status is sent for each one. Only then is the pipeline marked ready, so statuses never arrive out of order.
 4. Each `gitlab-runner` polls `/api/v4/jobs/request` and receives the next job it may run: any job of the earliest unfinished stages whose tags it has (see the README for the rules). Its clone URL is made at that moment, with a fresh short-lived forge token, so it is never stored.
 5. The runner streams the log to `/api/v4/jobs/{id}/trace` and reports the result to `/api/v4/jobs/{id}`. Each change is sent to the forge as a commit status that links to the job page in the UI.
