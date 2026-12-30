@@ -41,7 +41,7 @@ See [Why gciwog exists](https://github.com/cl8dep/gciwog/wiki/Why-gciwog) in the
 A single Go binary that:
 
 - receives webhooks from the forge (pushes, tags and pull requests);
-- reads `.gitlab-ci.yml` from the repository and composes it the way GitLab does, with includes, templates, `extends`, `!reference`, `rules` and `spec:inputs`;
+- reads `.gitlab-ci.yml`, or `gciwog/pipeline.yml` (same keywords, and it wins when both exist), from the repository and composes it the way GitLab does, with includes, templates, `extends`, `!reference`, `rules` and `spec:inputs`;
 - hands the jobs to `gitlab-runner` through the same job API GitLab uses, so any executor works (Docker, shell, Kubernetes, ...);
 - reports a commit status per job to the forge, so results show on commits and pull requests;
 - serves a web UI with pipelines, the pipeline graph, jobs, steps, logs, artifacts, and test, security, license, coverage and Terraform reports, with GitLab's own look;

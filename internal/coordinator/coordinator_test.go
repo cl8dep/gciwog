@@ -77,7 +77,7 @@ func (f *fakeForge) ReadFile(ev forge.Event, path string) ([]byte, error) {
 	if data, ok := f.files[ev.Repo+":"+path]; ok {
 		return []byte(data), nil
 	}
-	if ev.Repo != "acme/app" {
+	if ev.Repo != "acme/app" || path != coordinator.ConfigPath {
 		return nil, forge.ErrNotFound
 	}
 	return []byte(f.config), nil

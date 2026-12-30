@@ -62,7 +62,7 @@ useEvents('pipeline', (data) => {
   <Tabs param="scope" :tabs="[['all', 'All'], ['finished', 'Finished'], ['branches', 'Branches'], ['tags', 'Tags']]" :count="loaded ? total : undefined" />
   <p v-if="error" class="gl-mt-5 gl-text-danger">{{ error.message }}</p>
   <Empty v-else-if="loaded && !pipelines.length" title="No pipelines yet">
-    Push to a repository where the app is installed and its <code>.gitlab-ci.yml</code> will run here.
+    Push to a repository where the app is installed and its <code>.gitlab-ci.yml</code> (or <code>gciwog/pipeline.yml</code>) will run here.
   </Empty>
   <table v-else-if="loaded" role="table" class="table b-table gl-table b-table-fixed b-table-stacked-md">
     <thead role="rowgroup">

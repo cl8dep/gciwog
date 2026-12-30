@@ -41,9 +41,9 @@ func (s *Server) RunForm(forgeName, repo, ref string, tag bool) ([]pipeline.Form
 	if err != nil {
 		return nil, err
 	}
-	data, err := f.ReadFile(p.Event, ConfigPath)
+	data, path, err := readConfig(f, p.Event)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrBadRun, ConfigPath, err)
+		return nil, fmt.Errorf("%w: %s: %v", ErrBadRun, path, err)
 	}
 	vs, err := pipeline.FormVariables(data, s.parseContext(p, f))
 	if err != nil {
@@ -81,9 +81,9 @@ func (s *Server) run(source, forgeName, repo, ref string, tag bool, vars map[str
 		}
 		p.Event.OpenMergeRequests = open
 	}
-	data, err := f.ReadFile(p.Event, ConfigPath)
+	data, path, err := readConfig(f, p.Event)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s: %v", ErrBadRun, ConfigPath, err)
+		return 0, fmt.Errorf("%w: %s: %v", ErrBadRun, path, err)
 	}
 	ctx := s.parseContext(p, f)
 	form, err := pipeline.FormVariables(data, ctx)

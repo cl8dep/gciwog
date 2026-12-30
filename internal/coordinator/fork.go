@@ -57,12 +57,12 @@ func (s *Server) Approve(id int64) error {
 	s.mu.Unlock()
 
 	var cfg *pipeline.Config
-	data, err := f.ReadFile(p.Event, ConfigPath)
+	data, _, err := readConfig(f, p.Event)
 	if err == nil {
 		cfg, err = pipeline.ParseConfig(data, s.parseContext(p, f))
 	}
 	if errors.Is(err, forge.ErrNotFound) {
-		err = fmt.Errorf("%s not found", ConfigPath)
+		err = errors.New("no pipeline file found")
 	}
 	// The rules leaving nothing to run is no failure: GitLab would not have created the pipeline at all.
 	nothing := errors.Is(err, pipeline.ErrFiltered)
