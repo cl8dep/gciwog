@@ -210,7 +210,27 @@ onMounted(() => {
   if (panel) panelObserver.observe(panel);
 });
 onUnmounted(() => panelObserver.disconnect());
+
+// The sticky sidebar is capped at the viewport height but starts below the page header, so its end would sit
+// off screen. GitLab sets this variable from a script; subtract the space above it while it is not stuck yet.
+const sidebar = ref<HTMLElement>();
+function fitSidebar() {
+  const el = sidebar.value;
+  const grid = el?.parentElement;
+  if (!el || !grid) return;
+  const stuckAt = parseFloat(getComputedStyle(el).top) || 0;
+  el.style.setProperty('--detail-layout-sidebar-space', `${Math.max(0, grid.getBoundingClientRect().top - stuckAt)}px`);
+}
+onMounted(() => {
+  document.addEventListener('scroll', fitSidebar, { capture: true, passive: true });
+  window.addEventListener('resize', fitSidebar);
+});
+onUnmounted(() => {
+  document.removeEventListener('scroll', fitSidebar, { capture: true });
+  window.removeEventListener('resize', fitSidebar);
+});
 watch(() => route.params.id, () => (detailsOpen.value = false));
+watch(sidebar, fitSidebar);
 
 // Watch job status: open SSE when active, close when done.
 watch(() => j.value?.status, (status) => {
@@ -543,7 +563,7 @@ const logState = computed(() => {
             </code>
           </div>
         </div>
-        <aside class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">
+        <aside ref="sidebar" class="gl-detail-layout-sidebar gl-detail-layout-sidebar-no-animation">
           <div class="build-sidebar">
             <div v-if="narrow" class="gl-flex gl-justify-end">
               <button type="button" class="btn gl-button btn-default-tertiary btn-sm btn-icon" aria-label="Hide job details" title="Hide job details" @click="detailsOpen = false">
