@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 const maxRequirements = 500
@@ -128,4 +130,70 @@ func (p requirementsParser) Parse(r io.Reader) (any, error) {
 	var out any
 	err = json.Unmarshal(b, &out)
 	return out, err
+}
+
+// DeclaredPath is where a repository declares its requirements.
+const DeclaredPath = "gciwog/requirements.yaml"
+
+type Declared struct {
+	ID    string `yaml:"id"`
+	Title string `yaml:"title"`
+}
+
+// ParseDeclared reads a requirements.yaml: a list of id and title. Ids are text, so 1 and "1" are the same.
+func ParseDeclared(data []byte) ([]Declared, error) {
+	var list []struct {
+		ID    any    `yaml:"id"`
+		Title string `yaml:"title"`
+	}
+	if err := yaml.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	out := make([]Declared, 0, len(list))
+	for _, d := range list {
+		if id := strings.TrimSpace(fmt.Sprint(d.ID)); d.ID != nil && id != "" {
+			out = append(out, Declared{truncate(id, 120), truncate(d.Title, 300)})
+		}
+	}
+	return out, nil
+}
+
+// MergeDeclared adds the declared titles to a stored requirements report and appends the declared
+// requirements no job reported with status unknown, which the page shows as no result.
+func MergeDeclared(report []byte, declared []Declared) ([]byte, error) {
+	var r struct {
+		Total     int            `json:"total"`
+		Counts    map[string]int `json:"counts"`
+		AllPassed bool           `json:"all_passed,omitempty"`
+		Items     []Requirement  `json:"items"`
+	}
+	if err := json.Unmarshal(report, &r); err != nil {
+		return nil, err
+	}
+	if r.Counts == nil {
+		r.Counts = map[string]int{}
+	}
+	reported := map[string]int{}
+	for i, x := range r.Items {
+		reported[x.ID] = i
+	}
+	// A capped report may hold a declared requirement past its cut, so nothing is appended then.
+	capped := r.Total > len(r.Items)
+	for _, d := range declared {
+		if i, ok := reported[d.ID]; ok {
+			if d.Title != "" {
+				r.Items[i].Title = d.Title
+			}
+			continue
+		}
+		if capped || len(r.Items) >= maxRequirements {
+			continue
+		}
+		reported[d.ID] = len(r.Items)
+		r.Items = append(r.Items, Requirement{ID: d.ID, Title: d.Title, Status: "unknown"})
+		r.Total++
+		r.Counts["unknown"]++
+		r.AllPassed = false
+	}
+	return json.Marshal(r)
 }

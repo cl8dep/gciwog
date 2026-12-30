@@ -37,6 +37,7 @@ type Control interface {
 	Runners() ([]*store.Runner, error)
 	CreateRunner(name string, tags []string, runUntagged bool) (store.Runner, string, error)
 	DeleteRunner(id int64) error
+	ReadFile(forgeName string, ev forge.Event, path string) ([]byte, error)
 	RunForm(forge, repo, ref string, tag bool) ([]pipeline.FormVar, error)
 	RunPipeline(forge, repo, ref string, tag bool, vars map[string]string, author *forge.Author) (int64, error)
 	Trigger(forge, repo, ref string, tag bool, vars map[string]string, token string) (int64, error)

@@ -35,6 +35,15 @@ func (s *Server) manual(forgeName, repo, ref string, tag bool, source string) (*
 	return &pipeline.Pipeline{ForgeName: forgeName, Forge: f, Event: ev, Created: time.Now(), Source: source}, f, nil
 }
 
+// ReadFile reads a file of a pipeline's repository at its commit.
+func (s *Server) ReadFile(forgeName string, ev forge.Event, path string) ([]byte, error) {
+	f := s.forges[forgeName]
+	if f == nil {
+		return nil, fmt.Errorf("unknown forge %s", forgeName)
+	}
+	return f.ReadFile(ev, path)
+}
+
 // RunForm returns the variables the run pipeline form prefills for ref of repo.
 func (s *Server) RunForm(forgeName, repo, ref string, tag bool) ([]pipeline.FormVar, error) {
 	p, f, err := s.manual(forgeName, repo, ref, tag, "web")

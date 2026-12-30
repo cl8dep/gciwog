@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"gciwog/internal/auth"
+	"gciwog/internal/coordinator/reports"
 	"gciwog/internal/forge"
 	"gciwog/internal/pipeline"
 	"gciwog/internal/store"
@@ -303,7 +306,8 @@ func (s *server) getReport(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if _, err := s.job(c, jid, forge.Read); err != nil {
+	j, err := s.job(c, jid, forge.Read)
+	if err != nil {
 		respond(c, err)
 		return
 	}
@@ -317,7 +321,33 @@ func (s *server) getReport(c *gin.Context) {
 		respond(c, errNotFound)
 		return
 	}
+	if typ == "requirements" {
+		data = s.withDeclared(j, data)
+	}
 	c.Data(http.StatusOK, "application/json", data)
+}
+
+// withDeclared adds the repository's declared requirements to the report. Without a valid
+// requirements.yaml the report is served as it is.
+func (s *server) withDeclared(j *pipeline.Job, report []byte) []byte {
+	p := j.Pipeline
+	src, err := s.ctl.ReadFile(p.ForgeName, p.Event, reports.DeclaredPath)
+	if err != nil {
+		if !errors.Is(err, forge.ErrNotFound) {
+			slog.Warn(fmt.Sprintf("%s@%.8s: reading %s: %v", p.Event.Repo, p.Event.Sha, reports.DeclaredPath, err))
+		}
+		return report
+	}
+	declared, err := reports.ParseDeclared(src)
+	if err != nil {
+		slog.Warn(fmt.Sprintf("%s@%.8s: ignoring invalid %s: %v", p.Event.Repo, p.Event.Sha, reports.DeclaredPath, err))
+		return report
+	}
+	merged, err := reports.MergeDeclared(report, declared)
+	if err != nil {
+		return report
+	}
+	return merged
 }
 
 // streamTrace streams a job's log as Server-Sent Events.

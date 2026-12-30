@@ -1,6 +1,7 @@
 package reports
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -92,5 +93,36 @@ func TestRequirementsBigIDsAndAllPassed(t *testing.T) {
 		if got, _ := parseReq(t, in)["all_passed"].(bool); got != want {
 			t.Errorf("%s: all_passed %v, want %v", in, got, want)
 		}
+	}
+}
+
+func TestMergeDeclared(t *testing.T) {
+	d, err := ParseDeclared([]byte("- id: 1\n  title: Login\n- id: \"2\"\n  title: Logout\n- id: 3\n  title: Audit\n- title: no id\n"))
+	if err != nil || len(d) != 3 {
+		t.Fatalf("declared %v %v", d, err)
+	}
+	out, err := MergeDeclared([]byte(`{"total":2,"counts":{"passed":2},"all_passed":true,"items":[{"id":"1","status":"passed"},{"id":"9","status":"passed"}]}`), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	items := m["items"].([]any)
+	if m["total"] != 4.0 || len(items) != 4 || m["all_passed"] != nil || m["counts"].(map[string]any)["unknown"] != 2.0 {
+		t.Fatalf("got %s", out)
+	}
+	if first := items[0].(map[string]any); first["title"] != "Login" {
+		t.Errorf("title %v", first)
+	}
+	if last := items[3].(map[string]any); last["id"] != "3" || last["status"] != "unknown" || last["title"] != "Audit" {
+		t.Errorf("appended %v", last)
+	}
+}
+
+func TestParseDeclaredInvalid(t *testing.T) {
+	if _, err := ParseDeclared([]byte("id: [")); err == nil {
+		t.Error("want an error")
 	}
 }
