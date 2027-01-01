@@ -37,6 +37,8 @@ func For(artifactType string) Parser {
 		return cyclonedxParser{}
 	case "load_performance":
 		return loadPerformanceParser{}
+	case "requirements", "requirements_v2":
+		return requirementsParser{artifactType}
 	default:
 		return nil
 	}

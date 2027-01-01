@@ -12,7 +12,7 @@ Known families:
 
 | Family | Implemented | Issues to track the rest |
 |--------|-------------|--------------------------|
-| `artifacts:reports:<type>` | `junit` (#35), `coverage_report`/`cobertura`/`jacoco` (#40, #46), `dependency_scanning` (#47), `container_scanning` (#48), `secret_detection` (#50), `sast` (#39), `dast` (#49), `performance` (#52), `terraform` (#55) | `license_scanning` (#51, removed by GitLab), `load_performance` (#53), `accessibility` (#54), `cyclonedx` (#56), `requirements` (#57), `codequality` (#104), `dotenv` (#105), `annotations` (#106), `metrics` (#108), `sarif` (#109), fuzzing (#110), and future types |
+| `artifacts:reports:<type>` | `junit` (#35), `coverage_report`/`cobertura`/`jacoco` (#40, #46), `dependency_scanning` (#47), `container_scanning` (#48), `secret_detection` (#50), `sast` (#39), `dast` (#49), `performance` (#52), `terraform` (#55), `requirements`/`requirements_v2` (#57) | `license_scanning` (#51, removed by GitLab), `load_performance` (#53), `accessibility` (#54), `cyclonedx` (#56), `codequality` (#104), `dotenv` (#105), `annotations` (#106), `metrics` (#108), `sarif` (#109), fuzzing (#110), and future types |
 | Forge integrations | GitHub, Forgejo/Gogs | #6 (Bitbucket DC), #8 (Azure DevOps), and any new forge |
 
 Before opening a PR that implements one member, check that all siblings have an open issue. If any are missing, create them in the same commit/PR cycle, not after.
