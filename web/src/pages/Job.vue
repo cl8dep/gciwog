@@ -6,6 +6,7 @@ import SbomComponents from '../components/SbomComponents.vue';
 import { HttpError, get, post, type JobDetail, type LoadPerformance, type PerformanceSubject, type Trace } from '../api.ts';
 import { confirmPlay } from '../confirm.ts';
 import { loadSummary } from '../loadPerformance.ts';
+import AccessibilityReport from '../components/AccessibilityReport.vue';
 import Alert from '../components/Alert.vue';
 import CiIcon from '../components/CiIcon.vue';
 import Icon from '../components/Icon.vue';
@@ -381,6 +382,7 @@ function segsFor(text: string, flatIdx: number): Segment[] {
 
 const archive = computed(() => j.value?.artifacts.find((a) => a.type === 'archive'));
 const sbom = computed(() => j.value?.artifacts.find((a) => a.type === 'cyclonedx'));
+const a11yArtifact = computed(() => j.value?.artifacts.find((a) => a.type === 'accessibility'));
 const performance = ref<PerformanceSubject[]>([]);
 // The plugin's overall score leads each subject.
 const scoreFirst = (s: PerformanceSubject) => [...s.metrics].sort((a, b) => Number(b.name === 'Total Score') - Number(a.name === 'Total Score'));
@@ -651,6 +653,7 @@ const logState = computed(() => {
               </ul>
             </div>
             <SbomComponents v-if="sbom" :job-id="j.id" :stamp="`${sbom.size}${sbom.expire_at ?? ''}`" />
+            <AccessibilityReport v-if="a11yArtifact" :job-id="j.id" :stamp="`${a11yArtifact.size}${a11yArtifact.expire_at ?? ''}`" />
             <div v-if="performance.length" class="gl-detail-layout-sidebar-item">
               <h2 class="gl-my-0 gl-mr-3 gl-text-md gl-font-bold">Browser performance</h2>
               <div v-for="s in performance" :key="s.subject" class="gl-mt-3">
